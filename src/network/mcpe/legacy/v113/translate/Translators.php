@@ -23,6 +23,8 @@ final class Translators{
 			new SpawnTranslator(),
 			new MovementTranslator(),
 			new ChatTranslator(),
+			new PlayerTranslator(),
+			new EntityTranslator(),
 		];
 	}
 }

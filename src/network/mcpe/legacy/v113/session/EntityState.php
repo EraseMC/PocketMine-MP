@@ -13,6 +13,7 @@ namespace pocketmine\network\mcpe\legacy\v113\session;
 
 use pocketmine\math\Vector3;
 use pocketmine\network\mcpe\protocol\MoveActorDeltaPacket;
+use Ramsey\Uuid\UuidInterface;
 
 /** @phpstan-type Transform array{position: Vector3, pitch: float, yaw: float, headYaw: float} */
 final class EntityState{
@@ -20,8 +21,15 @@ final class EntityState{
 	private array $players = [];
 	/** @var array<int, int> */
 	private array $runtimeIds = [];
+	/** @var array<string, true> */
+	private array $listed = [];
 	/** @var array<int, array{x: float|null, y: float|null, z: float|null, pitch: float, yaw: float, headYaw: float}> */
 	private array $transforms = [];
+	/** @var array<int, int> */
+	private array $flags = [];
+	/** @var array<int, bool> */
+	private array $alwaysShowNametag = [];
+
 	public function registerPlayer(int $uniqueId, int $runtimeId) : void{
 		$this->runtimeIds[$uniqueId] = $runtimeId;
 		$this->players[$runtimeId] = true;
@@ -31,9 +39,21 @@ final class EntityState{
 		return isset($this->players[$runtimeId]);
 	}
 
+	public function isListed(UuidInterface $uuid) : bool{
+		return isset($this->listed[$uuid->getBytes()]);
+	}
+
+	public function setListed(UuidInterface $uuid, bool $listed) : void{
+		if($listed){
+			$this->listed[$uuid->getBytes()] = true;
+		}else{
+			unset($this->listed[$uuid->getBytes()]);
+		}
+	}
+
 	public function remove(int $uniqueId) : void{
 		$runtimeId = $this->runtimeIds[$uniqueId] ?? $uniqueId;
-		unset($this->runtimeIds[$uniqueId], $this->players[$runtimeId], $this->transforms[$runtimeId]);
+		unset($this->runtimeIds[$uniqueId], $this->players[$runtimeId], $this->transforms[$runtimeId], $this->flags[$runtimeId], $this->alwaysShowNametag[$runtimeId]);
 	}
 
 	public function rememberMovement(int $runtimeId, Vector3 $position, float $pitch, float $yaw, float $headYaw) : void{
@@ -63,4 +83,18 @@ final class EntityState{
 		return ["position" => new Vector3($x, $y, $z), "pitch" => $pitch, "yaw" => $yaw, "headYaw" => $headYaw];
 	}
 
+	/** @return array{int, bool|null} */
+	public function mergeMetadataFlags(int $runtimeId, ?int $flags, ?int $alwaysShowNametag) : array{
+		if($flags !== null){
+			$this->flags[$runtimeId] = $flags;
+		}
+		if($alwaysShowNametag !== null){
+			if($alwaysShowNametag === -1){
+				unset($this->alwaysShowNametag[$runtimeId]);
+			}else{
+				$this->alwaysShowNametag[$runtimeId] = $alwaysShowNametag === 1;
+			}
+		}
+		return [$this->flags[$runtimeId] ?? 0, $this->alwaysShowNametag[$runtimeId] ?? null];
+	}
 }
