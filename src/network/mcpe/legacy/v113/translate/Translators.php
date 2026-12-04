@@ -22,6 +22,7 @@ final class Translators{
 			new LoginTranslator(),
 			new SpawnTranslator(),
 			new MovementTranslator(),
+			new ChatTranslator(),
 		];
 	}
 }
