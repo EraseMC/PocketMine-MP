@@ -17,6 +17,8 @@ use pocketmine\math\Vector3;
 use pocketmine\network\mcpe\legacy\v113\protocol\AddPlayerPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\AnimatePacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\EntityEventPacket113;
+use pocketmine\network\mcpe\legacy\v113\protocol\MobArmorEquipmentPacket113;
+use pocketmine\network\mcpe\legacy\v113\protocol\MobEquipmentPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\MovePlayerPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\PlayerListPacket113;
 use pocketmine\network\mcpe\legacy\v113\session\Legacy113Session;
@@ -24,11 +26,14 @@ use pocketmine\network\mcpe\NetworkSession;
 use pocketmine\network\mcpe\protocol\ActorEventPacket;
 use pocketmine\network\mcpe\protocol\AddPlayerPacket;
 use pocketmine\network\mcpe\protocol\AnimatePacket;
+use pocketmine\network\mcpe\protocol\MobArmorEquipmentPacket;
+use pocketmine\network\mcpe\protocol\MobEquipmentPacket;
 use pocketmine\network\mcpe\protocol\MoveActorDeltaPacket;
 use pocketmine\network\mcpe\protocol\PlayerListPacket;
 use pocketmine\network\mcpe\protocol\types\AbilitiesData;
 use pocketmine\network\mcpe\protocol\types\ActorEvent;
 use pocketmine\network\mcpe\protocol\types\command\CommandPermissions;
+use pocketmine\network\mcpe\protocol\types\inventory\ContainerIds;
 use pocketmine\network\mcpe\protocol\types\inventory\ItemStack;
 use pocketmine\network\mcpe\protocol\types\inventory\ItemStackWrapper;
 use pocketmine\network\mcpe\protocol\types\PlayerListEntry;
@@ -85,7 +90,21 @@ final class PlayerTranslatorTest extends TestCase{
 		$move = new MovePlayerPacket113();
 		$move->decode(new ByteBufferReader($buffer));
 		self::assertEqualsWithDelta(5.621, $move->position->y, 0.00001);
-		self::assertSame(32.0, $move->headYaw);
+		self::assertSame([10.0, 32.0, 21.0], [$move->pitch, $move->yaw, $move->headYaw]);
+		self::assertFalse($move->onGround);
+
+		$ironSword = ItemStackWrapper::legacy(new ItemStack(267, 0, 1, 0, ""));
+		[$buffer] = $session->encode(MobEquipmentPacket::create(7, $ironSword, 3, 3, ContainerIds::INVENTORY));
+		$equipment = new MobEquipmentPacket113();
+		$equipment->decode(new ByteBufferReader($buffer));
+		self::assertSame([7, 267, 3], [$equipment->entityRuntimeId, $equipment->item->id, $equipment->hotbarSlot]);
+
+		$helmet = ItemStackWrapper::legacy(new ItemStack(310, 0, 1, 0, ""));
+		$air = ItemStackWrapper::legacy(ItemStack::null());
+		[$buffer] = $session->encode(MobArmorEquipmentPacket::create(7, $helmet, $air, $air, $air, $air));
+		$armor = new MobArmorEquipmentPacket113();
+		$armor->decode(new ByteBufferReader($buffer));
+		self::assertSame([7, 310, 0, 0, 0], [$armor->entityRuntimeId, $armor->helmet->id, $armor->chest->id, $armor->legs->id, $armor->boots->id]);
 	}
 
 	public function testPlayerOutsideListReceivesTemporarySkinEntry() : void{
@@ -110,9 +129,9 @@ final class PlayerTranslatorTest extends TestCase{
 		$registry = TranslatorRegistry::default();
 		$upgrade = $registry->getUpgrader(AnimatePacket113::class);
 		self::assertNotNull($upgrade);
-		[$swing] = $upgrade(AnimatePacket113::create(AnimatePacket113::ACTION_SWING_ARM, 7, 0), $session);
-		self::assertInstanceOf(AnimatePacket::class, $swing);
-		self::assertSame(AnimatePacket::ACTION_SWING_ARM, $swing->action);
+		[$stopSleep] = $upgrade(AnimatePacket113::create(AnimatePacket113::ACTION_STOP_SLEEP, 7, 0), $session);
+		self::assertInstanceOf(AnimatePacket::class, $stopSleep);
+		self::assertSame(AnimatePacket::ACTION_STOP_SLEEP, $stopSleep->action);
 
 		[$buffer] = $session->encode(AnimatePacket::create(7, AnimatePacket::ACTION_CRITICAL_HIT));
 		$critical = new AnimatePacket113();

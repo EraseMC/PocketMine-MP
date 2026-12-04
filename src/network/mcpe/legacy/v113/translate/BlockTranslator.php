@@ -133,6 +133,9 @@ final class BlockTranslator implements Translator{
 			return [];
 		}
 		$inAir = $packet->face === -1 || $packet->face === 255;
+		if($inAir && $player->isUsingItem()){
+			return []; // UseItem starts the action; EntityEvent/PlayerAction finishes it.
+		}
 		if(!$inAir && (!self::visibleHeight($packet->position) || !in_array($packet->face, Facing::ALL, true) || !self::finite($packet->click))){
 			return [];
 		}
@@ -142,6 +145,13 @@ final class BlockTranslator implements Translator{
 			$player, $session, $action, $packet->position, $inAir ? -1 : $packet->face,
 			$playerPosition, $inAir ? Vector3::zero() : $packet->click
 		)];
+	}
+
+	public static function finishConsumption(Player $player, Legacy113Session $session) : InventoryTransactionPacket{
+		return self::transaction(
+			$player, $session, UseItemTransactionData::ACTION_CLICK_AIR, new BlockPosition(0, 0, 0),
+			-1, $player->getPosition(), Vector3::zero()
+		);
 	}
 
 	private static function transaction(

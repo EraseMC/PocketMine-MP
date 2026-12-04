@@ -43,6 +43,7 @@ use pocketmine\network\mcpe\protocol\MobEquipmentPacket;
 use pocketmine\network\mcpe\protocol\types\inventory\ContainerIds;
 use pocketmine\network\mcpe\protocol\types\inventory\ItemStackWrapper;
 use pocketmine\network\mcpe\protocol\types\inventory\WindowTypes;
+use function getenv;
 use function array_map;
 use function array_slice;
 use function array_values;
@@ -192,6 +193,10 @@ final class InventoryTranslator implements Translator{
 
 	/** @return list<never> */
 	private static function resendSlot(ContainerSetSlotPacket113 $packet, Legacy113Session $session) : array{
+		if(getenv("LEGACY113_TRUST_CLIENT") === "1"){
+			//test servers only: let the client rearrange its own view so its packets can be captured
+			return [];
+		}
 		$network = $session->getSession();
 		$player = $network->getPlayer();
 		if($player === null){

@@ -161,7 +161,6 @@ final class LevelEventMap113{
 	}
 
 	private static function legacyBlockData(int $runtimeId) : int{
-		$legacy = (self::$blocks ??= new BlockMap113())->toLegacy($runtimeId);
-		return ($legacy >> 4) | (($legacy & 15) << 8);
+		return (self::$blocks ??= new BlockMap113())->toLegacyBlockData($runtimeId);
 	}
 }

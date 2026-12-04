@@ -67,8 +67,12 @@ final class ItemTranslator implements Translator{
 		};
 		$network = $session->getSession();
 		$player = $network->getPlayer();
-		if($action === null || $player === null || $packet->target === $player->getId()){
+		if($action === null || $player === null || $packet->target <= 0 || $packet->target === $player->getId() ||
+			$session->getEntityState()->isHidden($packet->target)){
 			return [];
+		}
+		if($action === UseItemOnEntityTransactionData::ACTION_ATTACK){
+			$session->queueSwing(targeted: true);
 		}
 		$inventory = $player->getInventory();
 		$item = $network->getTypeConverter()->coreItemStackToNet($inventory->getItemInHand());

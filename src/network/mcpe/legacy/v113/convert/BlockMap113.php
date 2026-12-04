@@ -65,6 +65,11 @@ final class BlockMap113{
 		return self::$legacyByNetworkId[$networkId] ?? throw new \OutOfBoundsException("Unknown 1.16.0 runtime block ID $networkId");
 	}
 
+	public function toLegacyBlockData(int $networkId) : int{
+		$legacy = $this->toLegacy($networkId);
+		return ($legacy >> 4) | (($legacy & 15) << 8);
+	}
+
 	public function toLegacyFromInternal(int $internalStateId) : int{
 		$networkId = $this->translator->internalIdToNetworkId($internalStateId);
 		if($networkId === $this->fallbackNetworkId){

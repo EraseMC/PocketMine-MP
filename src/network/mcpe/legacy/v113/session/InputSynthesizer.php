@@ -27,7 +27,27 @@ final class InputSynthesizer{
 	private ?MovePlayerPacket113 $lastMove = null;
 	private bool $sprinting = false;
 	private bool $sneaking = false;
+	private bool $sentMissedSwing = false;
 	private int $tick = 0;
+
+	public function resetMovement() : void{
+		$this->lastMove = null;
+		$this->sprinting = false;
+		$this->sneaking = false;
+		$this->sentMissedSwing = false;
+	}
+
+	/** @return list<PlayerAuthInputPacket> */
+	public function missedSwing() : array{
+		$move = $this->lastMove;
+		if($move === null){
+			return [];
+		}
+		// InGamePacketHandler only processes action flags when the bitset changes.
+		$inputs = $this->sentMissedSwing ? [$this->createInput($move)] : [];
+		$inputs[] = $this->createInput($move, PlayerAuthInputFlags::MISSED_SWING);
+		return $inputs;
+	}
 
 	public function move(MovePlayerPacket113 $packet) : PlayerAuthInputPacket{
 		$position = $packet->position;
@@ -70,6 +90,7 @@ final class InputSynthesizer{
 	}
 
 	private function createInput(MovePlayerPacket113 $move, ?int $actionFlag = null) : PlayerAuthInputPacket{
+		$this->sentMissedSwing = $actionFlag === PlayerAuthInputFlags::MISSED_SWING;
 		$flags = new BitSet(PlayerAuthInputFlags::NUMBER_OF_FLAGS);
 		$flags->set(PlayerAuthInputFlags::SPRINTING, $this->sprinting);
 		$flags->set(PlayerAuthInputFlags::SNEAKING, $this->sneaking);

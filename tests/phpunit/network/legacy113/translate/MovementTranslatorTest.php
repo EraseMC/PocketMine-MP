@@ -108,8 +108,9 @@ final class MovementTranslatorTest extends TestCase{
 		$playerMove = new MovePlayerPacket113();
 		$playerMove->decode(new ByteBufferReader($buffer));
 		self::assertSame([-13.0, 14.0, 27.0], [$playerMove->position->x, $playerMove->position->y, $playerMove->position->z]);
-		self::assertSame([10.0, 65.0, 30.0], [$playerMove->pitch, $playerMove->yaw, $playerMove->headYaw]);
-		self::assertTrue($playerMove->onGround);
+		self::assertSame([10.0, 30.0, 65.0], [$playerMove->pitch, $playerMove->yaw, $playerMove->headYaw]);
+		self::assertSame(MovePlayerPacket113::MODE_NORMAL, $playerMove->mode);
+		self::assertFalse($playerMove->onGround);
 
 		[$buffer] = $session->encode(MoveActorDeltaPacket::create(5, null, null, 8.0, null, null, null, false, true, false, false, 0));
 		$entityMove = new MoveEntityPacket113();

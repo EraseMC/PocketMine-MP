@@ -16,6 +16,7 @@ use pmmp\encoding\ByteBufferReader;
 use pmmp\encoding\ByteBufferWriter;
 use pmmp\encoding\DataDecodeException;
 use pmmp\encoding\VarInt;
+use pocketmine\network\mcpe\handler\InGamePacketHandler;
 use pocketmine\network\mcpe\legacy\v113\Legacy113;
 use pocketmine\network\mcpe\legacy\v113\Legacy113Compressor;
 use pocketmine\network\mcpe\legacy\v113\protocol\FullChunkDataPacket113;
@@ -33,6 +34,7 @@ use pocketmine\network\mcpe\protocol\TextPacket;
 use pocketmine\network\mcpe\protocol\ToastRequestPacket;
 use pocketmine\network\FilterNoisyPacketException;
 use pocketmine\network\PacketHandlingException;
+use pocketmine\player\Player;
 use pocketmine\world\World;
 use function base64_encode;
 use function get_class;
@@ -64,6 +66,9 @@ final class Legacy113Session{
 	private InventoryState $inventoryState;
 	private BlockInteractionState $blockInteractionState;
 	private ?PacketCapture113 $capture;
+	private int $pendingSwings = 0;
+	private int $pendingTargets = 0;
+	private ?int $swingNotifierId = null;
 	private bool $ready = false;
 	/** @var ClientboundPacket[] */
 	private array $held = [];
@@ -92,6 +97,46 @@ final class Legacy113Session{
 	public function getInventoryState() : InventoryState{ return $this->inventoryState; }
 
 	public function getBlockInteractionState() : BlockInteractionState{ return $this->blockInteractionState; }
+
+	public function queueSwing(bool $targeted) : void{
+		$handler = $this->session->getHandler();
+		$player = $this->session->getPlayer();
+		if(!($handler instanceof InGamePacketHandler) || $player === null || !$player->isAlive()){
+			return;
+		}
+		if($targeted){
+			if($this->pendingSwings > 0){
+				--$this->pendingSwings;
+			}else{
+				++$this->pendingTargets;
+			}
+		}elseif($this->pendingTargets > 0){
+			--$this->pendingTargets;
+		}else{
+			++$this->pendingSwings;
+		}
+		if($this->swingNotifierId !== null){
+			return;
+		}
+		// Interact and Animate can arrive in either order. Wait until RakLib has drained queued input.
+		$sleeper = $player->getServer()->getTickSleeper();
+		$notifier = $sleeper->addNotifier(function() use ($sleeper, $handler) : void{
+			$sleeper->removeNotifier($this->swingNotifierId ?? throw new \LogicException("Missing swing notifier"));
+			$swings = $this->pendingSwings;
+			$this->pendingSwings = $this->pendingTargets = 0;
+			$this->swingNotifierId = null;
+			while($swings-- > 0 && $this->session->isConnected() && $this->session->getHandler() === $handler){
+				foreach($this->inputSynthesizer->missedSwing() as $input){
+					$this->session->handleUpgradedPacket($input);
+					if(!$this->session->isConnected() || $this->session->getHandler() !== $handler){
+						break 2;
+					}
+				}
+			}
+		});
+		$this->swingNotifierId = $notifier->getNotifierId();
+		$notifier->createNotifier()->wakeupSleeper();
+	}
 
 	/**
 	 * Whether a decompressed initial batch holds the login of a protocol 113 client: one packet whose single-byte

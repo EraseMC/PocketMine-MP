@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 namespace pocketmine\network\mcpe\legacy\v113\convert;
 
+use pocketmine\network\mcpe\legacy\v113\protocol\AddEntityPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\types\MetadataProperty113;
 use pocketmine\network\mcpe\legacy\v113\session\EntityState;
 use pocketmine\network\mcpe\protocol\types\entity\BlockPosMetadataProperty;
@@ -26,6 +27,7 @@ use pocketmine\network\mcpe\protocol\types\entity\StringMetadataProperty;
 use pocketmine\network\mcpe\protocol\types\entity\Vec3MetadataProperty;
 
 final class MetadataMap113{
+	private static ?BlockMap113 $blocks = null;
 	private const PROPERTIES = [
 		Properties::HEALTH => [1, IntMetadataProperty::class],
 		Properties::VARIANT => [2, IntMetadataProperty::class],
@@ -140,6 +142,9 @@ final class MetadataMap113{
 				$value = match(true){
 					$property instanceof ByteMetadataProperty => $property->getValue() & 0xff,
 					$property instanceof StringMetadataProperty => TextSanitizer113::clean($property->getValue()),
+					$key === Properties::VARIANT && $property instanceof IntMetadataProperty &&
+						$state->getActorType($runtimeId) === AddEntityPacket113::TYPE_FALLING_SAND =>
+							(self::$blocks ??= new BlockMap113())->toLegacyBlockData($property->getValue()),
 					default => $property->getValue()
 				};
 				// For these scalar/vector properties, the modern and 113 type IDs are identical.

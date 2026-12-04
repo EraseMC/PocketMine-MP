@@ -33,6 +33,7 @@ final class Translators implements Translator{
 			new InventoryTranslator(),
 			new BlockTranslator(),
 			new ItemTranslator(),
+			new CombatTranslator(),
 		];
 	}
 
@@ -43,7 +44,13 @@ final class Translators implements Translator{
 			$upgrade = $base->getUpgrader($class) ?? throw new \LogicException("Missing upgrader for $class");
 			if($class === PlayerActionPacket113::class){
 				$registry->upgrade($class, static function(PlayerActionPacket113 $packet, Legacy113Session $session) use ($upgrade) : array{
+					if($packet->action === PlayerActionPacket113::ACTION_RESPAWN || $packet->action === PlayerActionPacket113::ACTION_RELEASE_ITEM){
+						return CombatTranslator::playerAction($packet, $session);
+					}
 					$break = BlockTranslator::breakAction($packet, $session);
+					if($break !== null && $packet->action === PlayerActionPacket113::ACTION_START_BREAK){
+						$session->queueSwing(targeted: true);
+					}
 					return $break !== null ? [$break] : $upgrade($packet, $session);
 				});
 			}else{

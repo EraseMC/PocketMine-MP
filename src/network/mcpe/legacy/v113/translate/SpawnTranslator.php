@@ -79,6 +79,10 @@ final class SpawnTranslator implements Translator{
 		return max(self::INT32_MIN, min(self::INT32_MAX, $value));
 	}
 
+	public static function supportsAttribute(string $name) : bool{
+		return isset(self::ATTRIBUTES[$name]);
+	}
+
 	public function register(TranslatorRegistry $registry) : void{
 
 		$registry->drop(AvailableActorIdentifiersPacket::class, "1.1 uses built-in numeric actor IDs");
@@ -129,9 +133,12 @@ final class SpawnTranslator implements Translator{
 			SetDifficultyPacket113::create($packet->difficulty)
 		]);
 		$registry->downgrade(UpdateAttributesPacket::class, static function(UpdateAttributesPacket $packet, Legacy113Session $session) : array{
+			if($session->getEntityState()->isHidden($packet->actorRuntimeId)){
+				return [];
+			}
 			$attributes = [];
 			foreach($packet->entries as $entry){
-				if(isset(self::ATTRIBUTES[$entry->getId()])){
+				if(self::supportsAttribute($entry->getId())){
 					$attributes[] = new Attribute113($entry->getMin(), $entry->getMax(), $entry->getCurrent(), $entry->getDefault(), $entry->getId());
 				}
 			}

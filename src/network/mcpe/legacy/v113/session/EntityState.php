@@ -21,6 +21,10 @@ final class EntityState{
 	private array $players = [];
 	/** @var array<int, int> */
 	private array $runtimeIds = [];
+	/** @var array<int, int> */
+	private array $actorTypes = [];
+	/** @var array<int, true> */
+	private array $hiddenActors = [];
 	/** @var array<string, true> */
 	private array $listed = [];
 	/** @var array<int, array{x: float|null, y: float|null, z: float|null, pitch: float, yaw: float, headYaw: float}> */
@@ -35,8 +39,29 @@ final class EntityState{
 		$this->players[$runtimeId] = true;
 	}
 
-	public function registerActor(int $uniqueId, int $runtimeId) : void{
+	public function registerActor(int $uniqueId, int $runtimeId, ?int $type = null) : void{
 		$this->runtimeIds[$uniqueId] = $runtimeId;
+		unset($this->hiddenActors[$runtimeId]);
+		if($type !== null){
+			$this->actorTypes[$runtimeId] = $type;
+		}
+	}
+
+	public function hideActor(int $uniqueId, int $runtimeId) : void{
+		$this->registerActor($uniqueId, $runtimeId);
+		$this->hiddenActors[$runtimeId] = true;
+	}
+
+	public function isHidden(int $runtimeId) : bool{
+		return isset($this->hiddenActors[$runtimeId]);
+	}
+
+	public function isHiddenUniqueId(int $uniqueId) : bool{
+		return $this->isHidden($this->runtimeIds[$uniqueId] ?? $uniqueId);
+	}
+
+	public function getActorType(int $runtimeId) : ?int{
+		return $this->actorTypes[$runtimeId] ?? null;
 	}
 
 	public function isPlayer(int $runtimeId) : bool{
@@ -58,6 +83,7 @@ final class EntityState{
 	public function remove(int $uniqueId) : void{
 		$runtimeId = $this->runtimeIds[$uniqueId] ?? $uniqueId;
 		unset($this->runtimeIds[$uniqueId], $this->players[$runtimeId], $this->transforms[$runtimeId], $this->flags[$runtimeId], $this->alwaysShowNametag[$runtimeId]);
+		unset($this->actorTypes[$runtimeId], $this->hiddenActors[$runtimeId]);
 	}
 
 	public function rememberMovement(int $runtimeId, Vector3 $position, float $pitch, float $yaw, float $headYaw) : void{

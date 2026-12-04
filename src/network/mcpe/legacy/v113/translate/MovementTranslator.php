@@ -41,7 +41,12 @@ final class MovementTranslator implements Translator{
 			return $input !== null ? [$input] : [];
 		});
 		$registry->downgrade(MovePlayerPacket::class, static function(MovePlayerPacket $packet, Legacy113Session $session) : array{
-			$session->getEntityState()->rememberMovement($packet->actorRuntimeId, $packet->position, $packet->pitch, $packet->yaw, $packet->headYaw);
+			$state = $session->getEntityState();
+			if($state->isHidden($packet->actorRuntimeId)){
+				return [];
+			}
+			$state->rememberMovement($packet->actorRuntimeId, $packet->position, $packet->pitch, $packet->yaw, $packet->headYaw);
+			$remote = $state->isPlayer($packet->actorRuntimeId) && $session->getSession()->getPlayer()?->getId() !== $packet->actorRuntimeId;
 			$mode = match($packet->mode){
 				MovePlayerPacket::MODE_RESET => MovePlayerPacket113::MODE_RESET,
 				MovePlayerPacket::MODE_TELEPORT => MovePlayerPacket113::MODE_TELEPORT,
@@ -49,12 +54,16 @@ final class MovementTranslator implements Translator{
 				default => MovePlayerPacket113::MODE_NORMAL
 			};
 			return [MovePlayerPacket113::create(
-				$packet->actorRuntimeId, $packet->position, $packet->pitch, $packet->yaw, $packet->headYaw,
-				$mode, $packet->onGround, $packet->ridingActorRuntimeId,
+				$packet->actorRuntimeId, $packet->position, $packet->pitch,
+				$remote ? $packet->headYaw : $packet->yaw, $remote ? $packet->yaw : $packet->headYaw,
+				$mode, !$remote && $packet->onGround, $packet->ridingActorRuntimeId,
 				$packet->telemetryData?->getCause() ?? 0, $packet->telemetryData?->getSourceActorType() ?? 0
 			)];
 		});
 		$registry->downgrade(MoveActorAbsolutePacket::class, static function(MoveActorAbsolutePacket $packet, Legacy113Session $session) : array{
+			if($session->getEntityState()->isHidden($packet->actorRuntimeId)){
+				return [];
+			}
 			$session->getEntityState()->rememberMovement($packet->actorRuntimeId, $packet->position, $packet->pitch, $packet->yaw, $packet->headYaw);
 			return [self::actorMovement(
 				$session, $packet->actorRuntimeId, $packet->position, $packet->pitch, $packet->yaw, $packet->headYaw,
@@ -63,6 +72,9 @@ final class MovementTranslator implements Translator{
 			)];
 		});
 		$registry->downgrade(MoveActorDeltaPacket::class, static function(MoveActorDeltaPacket $packet, Legacy113Session $session) : array{
+			if($session->getEntityState()->isHidden($packet->actorRuntimeId)){
+				return [];
+			}
 			$movement = $session->getEntityState()->mergeMovement($packet);
 			if($movement === null){
 				return [];
@@ -72,12 +84,14 @@ final class MovementTranslator implements Translator{
 				$packet->onGround, $packet->teleport || $packet->forceMoveLocalEntity
 			)];
 		});
-		$registry->downgrade(SetActorMotionPacket::class, static fn(SetActorMotionPacket $packet, Legacy113Session $session) : array => [
+		$registry->downgrade(SetActorMotionPacket::class, static fn(SetActorMotionPacket $packet, Legacy113Session $session) : array => $session->getEntityState()->isHidden($packet->actorRuntimeId) ? [] : [
 			SetEntityMotionPacket113::create($packet->actorRuntimeId, $packet->motion)
 		]);
 		$registry->downgrade(RemoveActorPacket::class, static function(RemoveActorPacket $packet, Legacy113Session $session) : array{
-			$session->getEntityState()->remove($packet->actorUniqueId);
-			return [RemoveEntityPacket113::create($packet->actorUniqueId)];
+			$state = $session->getEntityState();
+			$hidden = $state->isHiddenUniqueId($packet->actorUniqueId);
+			$state->remove($packet->actorUniqueId);
+			return $hidden ? [] : [RemoveEntityPacket113::create($packet->actorUniqueId)];
 		});
 	}
 
@@ -85,10 +99,12 @@ final class MovementTranslator implements Translator{
 		Legacy113Session $session, int $runtimeId, Vector3 $position, float $pitch, float $yaw, float $headYaw,
 		bool $onGround, bool $teleport
 	) : MovePlayerPacket113|MoveEntityPacket113{
-		if($session->getEntityState()->isPlayer($runtimeId) || $session->getSession()->getPlayer()?->getId() === $runtimeId){
+		$local = $session->getSession()->getPlayer()?->getId() === $runtimeId;
+		if($local || $session->getEntityState()->isPlayer($runtimeId)){
+			// Steadfast2 PacketMaker writes pitch, head yaw, body yaw, and a cleared ground flag for viewers.
 			return MovePlayerPacket113::create(
-				$runtimeId, $position, $pitch, $yaw, $headYaw,
-				$teleport ? MovePlayerPacket113::MODE_TELEPORT : MovePlayerPacket113::MODE_NORMAL, $onGround, 0, 0, 0
+				$runtimeId, $position, $pitch, $local ? $yaw : $headYaw, $local ? $headYaw : $yaw,
+				$teleport ? MovePlayerPacket113::MODE_TELEPORT : MovePlayerPacket113::MODE_NORMAL, $local && $onGround, 0, 0, 0
 			);
 		}
 		return MoveEntityPacket113::create($runtimeId, $position, $pitch, $headYaw, $yaw, $onGround, $teleport);
