@@ -63,6 +63,7 @@ final class Legacy113Session{
 	private EntityState $entityState;
 	private InventoryState $inventoryState;
 	private BlockInteractionState $blockInteractionState;
+	private ?PacketCapture113 $capture;
 	private bool $ready = false;
 	/** @var ClientboundPacket[] */
 	private array $held = [];
@@ -79,6 +80,7 @@ final class Legacy113Session{
 		$this->entityState = new EntityState();
 		$this->inventoryState = new InventoryState();
 		$this->blockInteractionState = new BlockInteractionState();
+		$this->capture = PacketCapture113::open($session->getIp() . "-" . $session->getPort());
 	}
 
 	public function getSession() : NetworkSession{ return $this->session; }
@@ -121,6 +123,7 @@ final class Legacy113Session{
 	 * @throws FilterNoisyPacketException
 	 */
 	public function handleBuffer(string $buffer) : void{
+		$this->capture?->record("in", $buffer);
 		$packet = self::pool()->getPacket($buffer);
 		if($packet === null){
 			throw new PacketHandlingException("Unknown 1.1 packet: " . base64_encode(substr($buffer, 0, 64)));
@@ -181,7 +184,9 @@ final class Legacy113Session{
 	public function encodePacket(Packet113 $packet) : string{
 		$this->writer->clear();
 		$packet->encode($this->writer);
-		return $this->writer->getData();
+		$buffer = $this->writer->getData();
+		$this->capture?->record("out", $buffer);
+		return $buffer;
 	}
 
 	/**
