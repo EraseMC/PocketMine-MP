@@ -23,6 +23,7 @@ declare(strict_types=1);
 
 namespace pocketmine\network\mcpe\legacy\v113\translate;
 
+use pocketmine\entity\object\ItemEntity;
 use pocketmine\math\Vector3;
 use pocketmine\network\mcpe\legacy\v113\convert\ItemMap113;
 use pocketmine\network\mcpe\legacy\v113\convert\MetadataMap113;
@@ -40,7 +41,8 @@ use pocketmine\network\mcpe\protocol\types\inventory\UseItemOnEntityTransactionD
 final class ItemTranslator implements Translator{
 	public function register(TranslatorRegistry $registry) : void{
 		$registry->downgrade(AddItemActorPacket::class, static function(AddItemActorPacket $packet, Legacy113Session $session) : array{
-			$item = ItemMap113::toLegacy($packet->item->getItemStack());
+			$entity = $session->getSession()->getPlayer()?->getWorld()->getEntity($packet->actorRuntimeId);
+			$item = ItemMap113::fromServerPacket($packet->item->getItemStack(), $entity instanceof ItemEntity ? $entity->getItem() : null);
 			if($item->id === 0){
 				return [];
 			}

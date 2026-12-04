@@ -16,6 +16,7 @@ use pocketmine\network\mcpe\legacy\v113\protocol\AddPlayerPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\PlayerActionPacket113;
 use pocketmine\network\mcpe\legacy\v113\session\Legacy113Session;
 use pocketmine\network\mcpe\protocol\AddPlayerPacket;
+use pocketmine\player\Player;
 
 final class Translators implements Translator{
 	private function __construct(){}
@@ -64,7 +65,10 @@ final class Translators implements Translator{
 					$result = $downgrade($packet, $session);
 					foreach($result as $legacy){
 						if($legacy instanceof AddPlayerPacket113){
-							$legacy->heldItem = ItemMap113::toLegacy($packet->item->getItemStack());
+							$actor = $session->getSession()->getPlayer()?->getWorld()->getEntity($packet->actorRuntimeId);
+							$legacy->heldItem = ItemMap113::fromServerPacket(
+								$packet->item->getItemStack(), $actor instanceof Player ? $actor->getInventory()->getItemInHand() : null
+							);
 						}
 					}
 					return $result;

@@ -28,6 +28,7 @@ use PHPUnit\Framework\TestCase;
 use pocketmine\block\utils\DyeColor;
 use pocketmine\block\VanillaBlocks;
 use pocketmine\inventory\PlayerInventory;
+use pocketmine\inventory\CreativeInventory;
 use pocketmine\item\VanillaItems;
 use pocketmine\math\Facing;
 use pocketmine\math\Vector3;
@@ -165,11 +166,16 @@ final class GameplayTranslatorTest extends TestCase{
 		}
 	}
 
-	public function testInventorySnapshotEquipmentAndServerSlotResync() : void{
+	public function testInventorySnapshotEquipmentAndCreativeCatalog() : void{
 		$converter = TypeConverter::getInstance(BlockMap113::BASE_PROTOCOL);
 		$player = $this->createMock(GameplayTranslatorTestPlayer::class);
 		$player->method("getId")->willReturn(42);
 		$player->method("isCreative")->willReturn(true);
+		$creative = clone CreativeInventory::getInstance();
+		$creative->clear();
+		$creative->add(VanillaItems::NETHERITE_SWORD());
+		$creative->add(VanillaItems::DIAMOND_SWORD());
+		$player->method("getCreativeInventory")->willReturn($creative);
 		$inventory = new PlayerInventory($player);
 		$inventory->setItem(2, VanillaItems::NETHERITE_SWORD());
 		$player->method("getInventory")->willReturn($inventory);
@@ -184,13 +190,7 @@ final class GameplayTranslatorTest extends TestCase{
 			self::assertSame(2, $packet->inventorySlot);
 			self::assertSame(743, $packet->item->getItemStack()->getId());
 		});
-		$network->expects(self::once())->method("addToSendBuffer")->willReturnCallback(static function(string $buffer) : void{
-			$reply = new ContainerSetSlotPacket113();
-			$reply->decode(new ByteBufferReader($buffer));
-			self::assertSame(2, $reply->slot);
-			self::assertSame(0, $reply->windowId);
-			self::assertSame(276, $reply->item->id);
-		});
+		$network->expects(self::never())->method("addToSendBuffer");
 
 		$session = new Legacy113Session($network);
 		$air = ItemStackWrapper::legacy(ItemStack::null());
@@ -217,9 +217,9 @@ final class GameplayTranslatorTest extends TestCase{
 		$session->handleBuffer($session->encodePacket(ContainerSetSlotPacket113::create(0, 2, 0, new ItemStack113(0), 0)));
 
 		[$buffer] = $session->encode(CreativeContentPacket::create([], [
-			new CreativeItemEntry(1, $sword->getItemStack(), 0),
-			new CreativeItemEntry(2, $converter->coreItemStackToNet(VanillaItems::DIAMOND_SWORD()), 0),
-			new CreativeItemEntry(3, new ItemStack(513, 0, 1, 0, ""), 0),
+			new CreativeItemEntry($creative->getItemIndex(VanillaItems::NETHERITE_SWORD()), $sword->getItemStack(), 0),
+			new CreativeItemEntry($creative->getItemIndex(VanillaItems::DIAMOND_SWORD()), $converter->coreItemStackToNet(VanillaItems::DIAMOND_SWORD()), 0),
+			new CreativeItemEntry(99999, new ItemStack(513, 0, 1, 0, ""), 0),
 		]));
 		$content->decode(new ByteBufferReader($buffer));
 		self::assertSame(0x79, $content->windowId);

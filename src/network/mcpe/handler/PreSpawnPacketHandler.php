@@ -189,6 +189,8 @@ class PreSpawnPacketHandler extends PacketHandler{
 			if(!Legacy113::is($this->session)){
 				$this->session->getLogger()->debug("Sending crafting data");
 				$this->session->addToSendBuffer(CraftingDataCache::getInstance($protocolId)->getEncodedCache($this->server->getCraftingManager()));
+			}else{
+				$this->session->getLegacy113()?->sendCraftingData();
 			}
 
 			$this->session->getLogger()->debug("Sending player list");

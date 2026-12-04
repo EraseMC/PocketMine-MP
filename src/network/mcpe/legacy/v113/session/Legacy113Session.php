@@ -17,6 +17,7 @@ use pmmp\encoding\ByteBufferWriter;
 use pmmp\encoding\DataDecodeException;
 use pmmp\encoding\VarInt;
 use pocketmine\network\mcpe\handler\InGamePacketHandler;
+use pocketmine\network\mcpe\legacy\v113\inventory\ClassicInventoryBridge;
 use pocketmine\network\mcpe\legacy\v113\Legacy113;
 use pocketmine\network\mcpe\legacy\v113\Legacy113Compressor;
 use pocketmine\network\mcpe\legacy\v113\protocol\FullChunkDataPacket113;
@@ -64,6 +65,7 @@ final class Legacy113Session{
 	private InputSynthesizer $inputSynthesizer;
 	private EntityState $entityState;
 	private InventoryState $inventoryState;
+	private ClassicInventoryBridge $classicInventory;
 	private BlockInteractionState $blockInteractionState;
 	private ?PacketCapture113 $capture;
 	private int $pendingSwings = 0;
@@ -84,6 +86,7 @@ final class Legacy113Session{
 		$this->inputSynthesizer = new InputSynthesizer();
 		$this->entityState = new EntityState();
 		$this->inventoryState = new InventoryState();
+		$this->classicInventory = new ClassicInventoryBridge($this);
 		$this->blockInteractionState = new BlockInteractionState();
 		$this->capture = PacketCapture113::open($session->getIp() . "-" . $session->getPort());
 	}
@@ -95,6 +98,21 @@ final class Legacy113Session{
 	public function getEntityState() : EntityState{ return $this->entityState; }
 
 	public function getInventoryState() : InventoryState{ return $this->inventoryState; }
+
+	public function getClassicInventory() : ClassicInventoryBridge{ return $this->classicInventory; }
+
+	public function sendCraftingData() : void{
+		$this->classicInventory->sendCraftingData();
+	}
+
+	public function sendPacket113(Packet113 $packet) : void{
+		$this->session->addToSendBuffer($this->encodePacket($packet));
+	}
+
+	public function sendRaw(string $buffer) : void{
+		$this->capture?->record("out", $buffer);
+		$this->session->addToSendBuffer($buffer);
+	}
 
 	public function getBlockInteractionState() : BlockInteractionState{ return $this->blockInteractionState; }
 

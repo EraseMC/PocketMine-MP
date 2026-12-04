@@ -2,7 +2,7 @@
 
 /*
  *
- *  ____            _        _   __  __ _                  __  __ ____
+ *  ____            _        _   __  __ _                  __  __  ____
  * |  _ \ ___   ___| | _____| |_|  \/  (_)_ __   ___      |  \/  |  _ \
  * | |_) / _ \ / __| |/ / _ \ __| |\/| | | '_ \ / _ \_____| |\/| | |_) |
  * |  __/ (_) | (__|   <  __/ |_| |  | | | | | |  __/_____| |  | |  __/
@@ -23,11 +23,16 @@ declare(strict_types=1);
 
 namespace pocketmine\network\mcpe\legacy\v113\translate;
 
+use pocketmine\block\inventory\BarrelInventory;
 use pocketmine\network\mcpe\legacy\v113\convert\ItemMap113;
+use pocketmine\network\mcpe\legacy\v113\inventory\ClassicCraft;
 use pocketmine\network\mcpe\legacy\v113\protocol\ContainerClosePacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\ContainerOpenPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\ContainerSetContentPacket113;
+use pocketmine\network\mcpe\legacy\v113\protocol\ContainerSetDataPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\ContainerSetSlotPacket113;
+use pocketmine\network\mcpe\legacy\v113\protocol\CraftingEventPacket113;
+use pocketmine\network\mcpe\legacy\v113\protocol\DropItemPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\MobArmorEquipmentPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\MobEquipmentPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\types\ItemStack113;
@@ -35,6 +40,7 @@ use pocketmine\network\mcpe\legacy\v113\session\InventoryState;
 use pocketmine\network\mcpe\legacy\v113\session\Legacy113Session;
 use pocketmine\network\mcpe\protocol\ContainerClosePacket;
 use pocketmine\network\mcpe\protocol\ContainerOpenPacket;
+use pocketmine\network\mcpe\protocol\ContainerSetDataPacket;
 use pocketmine\network\mcpe\protocol\CreativeContentPacket;
 use pocketmine\network\mcpe\protocol\InventoryContentPacket;
 use pocketmine\network\mcpe\protocol\InventorySlotPacket;
@@ -43,9 +49,7 @@ use pocketmine\network\mcpe\protocol\MobEquipmentPacket;
 use pocketmine\network\mcpe\protocol\types\inventory\ContainerIds;
 use pocketmine\network\mcpe\protocol\types\inventory\ItemStackWrapper;
 use pocketmine\network\mcpe\protocol\types\inventory\WindowTypes;
-use function getenv;
-use function array_map;
-use function array_slice;
+use pocketmine\player\Player;
 use function array_values;
 
 final class InventoryTranslator implements Translator{
@@ -54,43 +58,115 @@ final class InventoryTranslator implements Translator{
 		$registry->downgrade(InventorySlotPacket::class, self::slot(...));
 		$registry->downgrade(CreativeContentPacket::class, self::creative(...));
 		$registry->downgrade(MobEquipmentPacket::class, self::equipment(...));
-		$registry->downgrade(MobArmorEquipmentPacket::class, static fn(MobArmorEquipmentPacket $packet, Legacy113Session $session) : array => [
-			MobArmorEquipmentPacket113::create(
-				$packet->actorRuntimeId,
-				ItemMap113::toLegacy($packet->head->getItemStack()),
-				ItemMap113::toLegacy($packet->chest->getItemStack()),
-				ItemMap113::toLegacy($packet->legs->getItemStack()),
-				ItemMap113::toLegacy($packet->feet->getItemStack())
-			)
-		]);
-		$registry->downgrade(ContainerOpenPacket::class, static function(ContainerOpenPacket $packet, Legacy113Session $session) : array{
-			if(!InventoryState::isDynamicWindow($packet->windowId) || $packet->windowType !== WindowTypes::CONTAINER){
-				return [];
-			}
-			$session->getInventoryState()->openWindow($packet->windowId);
-			return [ContainerOpenPacket113::create($packet->windowId, $packet->windowType, $packet->blockPosition, $packet->actorUniqueId)];
-		});
-		$registry->downgrade(ContainerClosePacket::class, static function(ContainerClosePacket $packet, Legacy113Session $session) : array{
-			$state = $session->getInventoryState();
-			if(!$state->isOpenWindow($packet->windowId)){
-				// A window that was never sent cannot be acknowledged by the client.
-				if($packet->server && InventoryState::isDynamicWindow($packet->windowId)){
-					return [ContainerClosePacket113::create($packet->windowId)];
-				}
-				return [];
-			}
-			$state->closeWindow($packet->windowId);
-			return $packet->server ? [ContainerClosePacket113::create($packet->windowId)] : [];
-		});
-		$registry->upgrade(ContainerClosePacket113::class, static function(ContainerClosePacket113 $packet, Legacy113Session $session) : array{
-			$manager = $session->getSession()->getInvManager();
-			if($manager === null || !InventoryState::isDynamicWindow($packet->windowId) || $manager->getCurrentWindowId() !== $packet->windowId){
-				return [];
-			}
-			return [ContainerClosePacket::create($packet->windowId, WindowTypes::CONTAINER, false)];
-		});
-		$registry->upgrade(ContainerSetSlotPacket113::class, self::resendSlot(...));
+		$registry->downgrade(MobArmorEquipmentPacket::class, self::armor(...));
+		$registry->downgrade(ContainerOpenPacket::class, self::open(...));
+		$registry->downgrade(ContainerClosePacket::class, self::serverClose(...));
+		$registry->downgrade(ContainerSetDataPacket::class, self::data(...));
+		$registry->upgrade(ContainerClosePacket113::class, self::clientClose(...));
+		$registry->upgrade(ContainerSetSlotPacket113::class, self::setSlot(...));
 		$registry->upgrade(MobEquipmentPacket113::class, self::selectHotbar(...));
+		$registry->upgrade(DropItemPacket113::class, static function(DropItemPacket113 $packet, Legacy113Session $session) : array{
+			$session->getClassicInventory()->drop($packet);
+			return [];
+		});
+		$registry->upgrade(CraftingEventPacket113::class, static function(CraftingEventPacket113 $packet, Legacy113Session $session) : array{
+			$session->getClassicInventory()->craft($packet);
+			return [];
+		});
+	}
+
+	/** @return list<ContainerOpenPacket113> */
+	private static function open(ContainerOpenPacket $packet, Legacy113Session $session) : array{
+		$id = $packet->windowId;
+		if(!InventoryState::isDynamicWindow($id)){
+			return [];
+		}
+		$classic = $session->getClassicInventory();
+		$classic->getReconciler()->reset();
+		$manager = $session->getSession()->getInvManager();
+		$inventory = $manager?->locateWindowAndSlot($id, 0)[0] ?? null;
+		$type = match($packet->windowType){
+			WindowTypes::CONTAINER => $inventory instanceof BarrelInventory ? null : ContainerOpenPacket113::TYPE_CONTAINER,
+			WindowTypes::WORKBENCH => ContainerOpenPacket113::TYPE_WORKBENCH,
+			WindowTypes::FURNACE => ContainerOpenPacket113::TYPE_FURNACE,
+			WindowTypes::ENCHANTMENT => ContainerOpenPacket113::TYPE_ENCHANTMENT,
+			WindowTypes::BREWING_STAND => ContainerOpenPacket113::TYPE_BREWING_STAND,
+			WindowTypes::ANVIL => ContainerOpenPacket113::TYPE_ANVIL,
+			WindowTypes::DISPENSER => ContainerOpenPacket113::TYPE_DISPENSER,
+			WindowTypes::DROPPER => ContainerOpenPacket113::TYPE_DROPPER,
+			WindowTypes::HOPPER => ContainerOpenPacket113::TYPE_HOPPER,
+			default => null
+		};
+		if($type === null){
+			if($manager?->getCurrentWindowId() === $id && $inventory !== null){
+				$session->getSession()->getLogger()->debug("Cannot open 1.1 window $id of type $packet->windowType (" . $inventory::class . ")");
+				$classic->rejectWindow($id, $inventory);
+			}
+			return [];
+		}
+		$session->getInventoryState()->openWindow($id, $type);
+		return [ContainerOpenPacket113::create($id, $type, $packet->blockPosition, $packet->actorUniqueId)];
+	}
+
+	/** @return list<ContainerSetDataPacket113> */
+	private static function data(ContainerSetDataPacket $packet, Legacy113Session $session) : array{
+		$state = $session->getInventoryState();
+		if(!$state->isOpenWindow($packet->windowId)){
+			return [];
+		}
+		$property = $packet->property;
+		$value = $packet->value;
+		switch($state->getOpenWindowType()){
+			case ContainerOpenPacket113::TYPE_FURNACE:
+				if($property === ContainerSetDataPacket::PROPERTY_FURNACE_SMELT_PROGRESS){
+					break;
+				}
+				if($property !== ContainerSetDataPacket::PROPERTY_FURNACE_REMAINING_FUEL_TIME &&
+					$property !== ContainerSetDataPacket::PROPERTY_FURNACE_MAX_FUEL_TIME){
+					return [];
+				}
+				$value = $state->updateFurnaceFuel($value, $property === ContainerSetDataPacket::PROPERTY_FURNACE_MAX_FUEL_TIME);
+				if($value === null){
+					return [];
+				}
+				$property = 1;
+				break;
+			case ContainerOpenPacket113::TYPE_BREWING_STAND:
+				if($property !== ContainerSetDataPacket::PROPERTY_BREWING_STAND_BREW_TIME){
+					return [];
+				}
+				break;
+			default:
+				return [];
+		}
+		return [ContainerSetDataPacket113::create($packet->windowId, $property, $value)];
+	}
+
+	/** @return list<ContainerClosePacket113> */
+	private static function serverClose(ContainerClosePacket $packet, Legacy113Session $session) : array{
+		$state = $session->getInventoryState();
+		if(!$state->isOpenWindow($packet->windowId)){
+			return [];
+		}
+		$session->getClassicInventory()->getReconciler()->reset();
+		$state->closeWindow($packet->windowId);
+		return $packet->server ? [ContainerClosePacket113::create($packet->windowId)] : [];
+	}
+
+	/** @return list<ContainerClosePacket> */
+	private static function clientClose(ContainerClosePacket113 $packet, Legacy113Session $session) : array{
+		if($packet->windowId === 0xff){
+			if($session->getInventoryState()->getOpenWindowId() === null){
+				$session->getClassicInventory()->close();
+			}
+			return [];
+		}
+		if(!InventoryState::isDynamicWindow($packet->windowId) ||
+			$session->getSession()->getInvManager()?->getCurrentWindowId() !== $packet->windowId){
+			return [];
+		}
+		$session->getClassicInventory()->close();
+		return [ContainerClosePacket::create($packet->windowId, WindowTypes::CONTAINER, false)];
 	}
 
 	private static function window(int $id, InventoryState $state) : ?int{
@@ -109,46 +185,93 @@ final class InventoryTranslator implements Translator{
 		if($window === null){
 			return [];
 		}
-		$slots = array_values(array_map(static fn(ItemStackWrapper $item) : ItemStack113 => ItemMap113::toLegacy($item->getItemStack()), $packet->items));
+		$slots = [];
+		$inventory = $session->getClassicInventory()->locate($window, 0);
+		foreach(array_values($packet->items) as $index => $item){
+			if($window === ContainerSetContentPacket113::WINDOW_ARMOR && $index >= 4){
+				break;
+			}
+			$source = $inventory !== null && $inventory->slotExists($index) ? $inventory->getItem($index) : null;
+			$slots[] = ItemMap113::fromServerPacket($item->getItemStack(), $source);
+		}
 		$hotbar = [];
 		if($window === ContainerSetContentPacket113::WINDOW_INVENTORY){
 			for($i = 0; $i < InventoryState::HOTBAR_SIZE; ++$i){
 				$slots[] = new ItemStack113(0);
 			}
 			$hotbar = $state->hotbarLinks();
-		}elseif($window === ContainerSetContentPacket113::WINDOW_ARMOR){
-			$slots = array_slice($slots, 0, 4);
 		}
 		return [ContainerSetContentPacket113::create($window, $session->getSession()->getPlayer()?->getId() ?? 0, $slots, $hotbar)];
 	}
 
 	/** @return list<ContainerSetSlotPacket113> */
 	private static function slot(InventorySlotPacket $packet, Legacy113Session $session) : array{
-		$window = self::window($packet->windowId, $session->getInventoryState());
-		if($window === null || ($window === ContainerSetContentPacket113::WINDOW_ARMOR && $packet->inventorySlot >= 4)){
+		$state = $session->getInventoryState();
+		$window = self::window($packet->windowId, $state);
+		$slot = $packet->inventorySlot;
+		$classic = $session->getClassicInventory();
+		if($packet->windowId === ContainerIds::UI){
+			$manager = $session->getSession()->getInvManager();
+			$located = $manager?->locateWindowAndSlot(ContainerIds::UI, $slot);
+			if($located === null || ($window = $manager->getWindowId($located[0])) === null || !$state->isOpenWindow($window)){
+				return [];
+			}
+			$slot = $located[1];
+		}
+		if($window === null || ($window === ContainerSetContentPacket113::WINDOW_ARMOR && $slot >= 4)){
 			return [];
 		}
+		$source = $classic->locate($window, $slot)?->getItem($slot);
 		return [ContainerSetSlotPacket113::create(
-			$window, $packet->inventorySlot, 0, ItemMap113::toLegacy($packet->item->getItemStack()), 0
+			$window, $slot, 0, ItemMap113::fromServerPacket($packet->item->getItemStack(), $source), 0
 		)];
 	}
 
 	/** @return list<ContainerSetContentPacket113> */
 	private static function creative(CreativeContentPacket $packet, Legacy113Session $session) : array{
-		$player = $session->getSession()->getPlayer();
+		$network = $session->getSession();
+		$player = $network->getPlayer();
 		if($player === null){
 			return [];
 		}
-		$slots = [];
-		if($player->isCreative(true)){
+		$slots = $catalog = [];
+		if($player->isCreative(true) && !$player->isSpectator()){
 			foreach($packet->getItems() as $entry){
-				$item = ItemMap113::toLegacy($entry->getItem(), markFallback: false);
-				if($item->id !== 0){
-					$slots["$item->id:$item->meta:$item->nbt"] ??= $item;
+				$core = $player->getCreativeInventory()->getItem($entry->getEntryId());
+				if($core === null || !$network->getTypeConverter()->coreItemStackToNet($core)->equals($entry->getItem())){
+					continue;
+				}
+				$item = ItemMap113::toExactLegacy($core);
+				if($item !== null){
+					$key = ClassicCraft::key($item);
+					$slots[$key] ??= $item;
+					$catalog[$key] ??= $core;
 				}
 			}
 		}
+		$session->getClassicInventory()->getReconciler()->setCatalog($catalog);
 		return [ContainerSetContentPacket113::create(ContainerSetContentPacket113::WINDOW_CREATIVE, $player->getId(), array_values($slots), [])];
+	}
+
+	private static function equipmentPlayer(Legacy113Session $session, int $actorId) : ?Player{
+		$player = $session->getSession()->getPlayer();
+		if($player === null || $player->getId() === $actorId){
+			return $player;
+		}
+		$actor = $player->getWorld()->getEntity($actorId);
+		return $actor instanceof Player ? $actor : null;
+	}
+
+	/** @return list<MobArmorEquipmentPacket113> */
+	private static function armor(MobArmorEquipmentPacket $packet, Legacy113Session $session) : array{
+		$inventory = self::equipmentPlayer($session, $packet->actorRuntimeId)?->getArmorInventory();
+		return [MobArmorEquipmentPacket113::create(
+			$packet->actorRuntimeId,
+			ItemMap113::fromServerPacket($packet->head->getItemStack(), $inventory?->getHelmet()),
+			ItemMap113::fromServerPacket($packet->chest->getItemStack(), $inventory?->getChestplate()),
+			ItemMap113::fromServerPacket($packet->legs->getItemStack(), $inventory?->getLeggings()),
+			ItemMap113::fromServerPacket($packet->feet->getItemStack(), $inventory?->getBoots())
+		)];
 	}
 
 	/** @return list<MobEquipmentPacket113> */
@@ -157,8 +280,13 @@ final class InventoryTranslator implements Translator{
 		if($window !== ContainerSetContentPacket113::WINDOW_INVENTORY && $window !== ContainerSetContentPacket113::WINDOW_OFFHAND){
 			return [];
 		}
+		$player = self::equipmentPlayer($session, $packet->actorRuntimeId);
+		$inventory = $window === ContainerSetContentPacket113::WINDOW_OFFHAND ? $player?->getOffHandInventory() : $player?->getInventory();
+		$slot = $window === ContainerSetContentPacket113::WINDOW_OFFHAND ? 0 : $packet->inventorySlot;
+		$source = $inventory !== null && $inventory->slotExists($slot) ? $inventory->getItem($slot) : null;
 		return [MobEquipmentPacket113::create(
-			$packet->actorRuntimeId, ItemMap113::toLegacy($packet->item->getItemStack()), $packet->inventorySlot, $packet->hotbarSlot, $window
+			$packet->actorRuntimeId, ItemMap113::fromServerPacket($packet->item->getItemStack(), $source),
+			$packet->inventorySlot, $packet->hotbarSlot, $window
 		)];
 	}
 
@@ -171,57 +299,45 @@ final class InventoryTranslator implements Translator{
 		}
 		$inventory = $player->getInventory();
 		$slot = $packet->hotbarSlot;
-		$manager = $network->getInvManager();
 		if(!$inventory->isHotbarSlot($slot)){
-			$manager?->syncContents($inventory);
+			self::sendHotbarLinks($session, $player);
 			return [];
 		}
-		$stack = $network->getTypeConverter()->coreItemStackToNet($inventory->getItem($slot));
-		[$legacyId] = ItemMap113::toLegacyId($stack->getId(), $stack->getMeta(), $stack->getBlockRuntimeId());
-		$empty = $legacyId === 0;
+		$item = $inventory->getItem($slot);
+		$wire = ItemMap113::toLegacy($item);
 		if(!$session->getInventoryState()->matchesHotbarLink($slot, $packet->inventorySlot) &&
-			!($empty && ($packet->inventorySlot === 0xff || $packet->inventorySlot === 0))){
-			$manager?->syncContents($inventory);
+			!($packet->item->id === 0 && ($packet->inventorySlot === 0xff || $packet->inventorySlot === 0))){
+			self::sendHotbarLinks($session, $player);
 			return [];
 		}
-		$matched = ItemMap113::matchServerStack($packet->item, $stack);
-		if($matched === null || ($packet->item->id !== 0 && $packet->item->count !== $stack->getCount())){
-			self::sendSlot($session, ContainerSetContentPacket113::WINDOW_INVENTORY, $slot, ItemMap113::toLegacy($stack));
+		if($slot === $inventory->getHeldItemIndex() || $session->getClassicInventory()->getReconciler()->isPending($packet->windowId, $slot)){
+			return [];
 		}
+		if($packet->item->id !== $wire->id || $packet->item->meta !== $wire->meta || $packet->item->count !== $wire->count){
+			$session->sendPacket113(ContainerSetSlotPacket113::create($packet->windowId, $slot, 0, $wire, 0));
+		}
+		$stack = $network->getTypeConverter()->coreItemStackToNet($item);
 		return [MobEquipmentPacket::create($player->getId(), ItemStackWrapper::legacy($stack), $slot, $slot, ContainerIds::INVENTORY)];
 	}
 
 	/** @return list<never> */
-	private static function resendSlot(ContainerSetSlotPacket113 $packet, Legacy113Session $session) : array{
-		if(getenv("LEGACY113_TRUST_CLIENT") === "1"){
-			//test servers only: let the client rearrange its own view so its packets can be captured
-			return [];
-		}
-		$network = $session->getSession();
-		$player = $network->getPlayer();
-		if($player === null){
-			return [];
-		}
-		$window = $packet->windowId;
-		if($window === ContainerSetContentPacket113::WINDOW_HOTBAR){
-			$network->getInvManager()?->syncContents($player->getInventory());
-			return [];
-		}
-		$inventory = match($window){
-			ContainerSetContentPacket113::WINDOW_INVENTORY => $player->getInventory(),
-			ContainerSetContentPacket113::WINDOW_ARMOR => $player->getArmorInventory(),
-			ContainerSetContentPacket113::WINDOW_OFFHAND => $player->getOffHandInventory(),
-			default => $session->getInventoryState()->isOpenWindow($window) ? $player->getCurrentWindow() : null
-		};
-		if($inventory !== null && $inventory->slotExists($packet->slot) &&
-			($window !== ContainerSetContentPacket113::WINDOW_ARMOR || $packet->slot < 4)){
-			$item = $network->getTypeConverter()->coreItemStackToNet($inventory->getItem($packet->slot));
-			self::sendSlot($session, $window, $packet->slot, ItemMap113::toLegacy($item));
+	private static function setSlot(ContainerSetSlotPacket113 $packet, Legacy113Session $session) : array{
+		if($packet->windowId === ContainerSetContentPacket113::WINDOW_HOTBAR){
+			$player = $session->getSession()->getPlayer();
+			if($player !== null && !$session->getInventoryState()->matchesHotbarLink($packet->hotbarSlot, $packet->slot)){
+				self::sendHotbarLinks($session, $player);
+			}
+		}else{
+			$session->getClassicInventory()->setSlot($packet);
 		}
 		return [];
 	}
 
-	private static function sendSlot(Legacy113Session $session, int $window, int $slot, ItemStack113 $item) : void{
-		$session->getSession()->addToSendBuffer($session->encodePacket(ContainerSetSlotPacket113::create($window, $slot, 0, $item, 0)));
+	private static function sendHotbarLinks(Legacy113Session $session, Player $player) : void{
+		foreach($session->getInventoryState()->hotbarLinks() as $hotbar => $slot){
+			$session->sendPacket113(ContainerSetSlotPacket113::create(
+				ContainerSetContentPacket113::WINDOW_HOTBAR, $slot, $hotbar, ItemMap113::toLegacy($player->getInventory()->getItem($hotbar)), 0
+			));
+		}
 	}
 }
