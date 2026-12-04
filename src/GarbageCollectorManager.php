@@ -40,10 +40,10 @@ use function sprintf;
  * The GC trigger behaviour in this class was adapted from Zend/zend_gc.c as of PHP 8.3.14.
  */
 final class GarbageCollectorManager{
-	private const GC_THRESHOLD_TRIGGER = 100;
-	private const GC_THRESHOLD_MAX = 100_001;
+	private const GC_THRESHOLD_TRIGGER = 10_000;
+	private const GC_THRESHOLD_MAX = 500_001;
 	private const GC_THRESHOLD_DEFAULT = 10_001;
-	private const GC_THRESHOLD_STEP = 10_000;
+	private const GC_THRESHOLD_STEP = 50_000;
 	private const GC_DEFERRED_THRESHOLD_MAX = 1_000_001;
 
 	private int $threshold = self::GC_THRESHOLD_DEFAULT;
