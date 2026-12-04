@@ -29,6 +29,8 @@ use pocketmine\network\mcpe\protocol\PlayerListPacket;
 use pocketmine\network\mcpe\protocol\types\AbilitiesData;
 use pocketmine\network\mcpe\protocol\types\ActorEvent;
 use pocketmine\network\mcpe\protocol\types\command\CommandPermissions;
+use pocketmine\network\mcpe\protocol\types\inventory\ItemStack;
+use pocketmine\network\mcpe\protocol\types\inventory\ItemStackWrapper;
 use pocketmine\network\mcpe\protocol\types\PlayerListEntry;
 use pocketmine\network\mcpe\protocol\types\PlayerPermissions;
 use pocketmine\network\mcpe\protocol\types\skin\SkinData;
@@ -77,7 +79,7 @@ final class PlayerTranslatorTest extends TestCase{
 		self::assertEquals($spawn->position, $legacySpawn->position);
 		self::assertSame(32.0, $legacySpawn->headYaw);
 		self::assertSame(21.0, $legacySpawn->yaw);
-		self::assertSame(0, $legacySpawn->heldItem->id);
+		self::assertSame(276, $legacySpawn->heldItem->id);
 
 		[$buffer] = $session->encode(MoveActorDeltaPacket::create(7, 1.0, null, null, null, null, null, true, false, false, false, 0));
 		$move = new MovePlayerPacket113();
@@ -135,6 +137,7 @@ final class PlayerTranslatorTest extends TestCase{
 		$packet->pitch = 10.0;
 		$packet->yaw = 21.0;
 		$packet->headYaw = 32.0;
+		$packet->item = ItemStackWrapper::legacy(new ItemStack(276, 0, 1, 0, ""));
 		$packet->abilities = new AbilitiesData(CommandPermissions::NORMAL, PlayerPermissions::VISITOR, 102, []);
 		return $packet;
 	}

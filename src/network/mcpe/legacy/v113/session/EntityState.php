@@ -31,8 +31,12 @@ final class EntityState{
 	private array $alwaysShowNametag = [];
 
 	public function registerPlayer(int $uniqueId, int $runtimeId) : void{
-		$this->runtimeIds[$uniqueId] = $runtimeId;
+		$this->registerActor($uniqueId, $runtimeId);
 		$this->players[$runtimeId] = true;
+	}
+
+	public function registerActor(int $uniqueId, int $runtimeId) : void{
+		$this->runtimeIds[$uniqueId] = $runtimeId;
 	}
 
 	public function isPlayer(int $runtimeId) : bool{

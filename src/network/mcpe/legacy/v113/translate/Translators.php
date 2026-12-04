@@ -11,7 +11,13 @@ declare(strict_types=1);
 
 namespace pocketmine\network\mcpe\legacy\v113\translate;
 
-final class Translators{
+use pocketmine\network\mcpe\legacy\v113\convert\ItemMap113;
+use pocketmine\network\mcpe\legacy\v113\protocol\AddPlayerPacket113;
+use pocketmine\network\mcpe\legacy\v113\protocol\PlayerActionPacket113;
+use pocketmine\network\mcpe\legacy\v113\session\Legacy113Session;
+use pocketmine\network\mcpe\protocol\AddPlayerPacket;
+
+final class Translators implements Translator{
 	private function __construct(){}
 
 	/**
@@ -21,10 +27,44 @@ final class Translators{
 		return [
 			new LoginTranslator(),
 			new SpawnTranslator(),
-			new MovementTranslator(),
 			new ChatTranslator(),
-			new PlayerTranslator(),
 			new EntityTranslator(),
+			new self(),
+			new InventoryTranslator(),
+			new BlockTranslator(),
+			new ItemTranslator(),
 		];
+	}
+
+	public function register(TranslatorRegistry $registry) : void{
+		// Reuse the stage-three translations and extend the two packets shared with this stage.
+		$base = new TranslatorRegistry([new MovementTranslator(), new PlayerTranslator()]);
+		foreach($base->getUpgradable() as $class){
+			$upgrade = $base->getUpgrader($class) ?? throw new \LogicException("Missing upgrader for $class");
+			if($class === PlayerActionPacket113::class){
+				$registry->upgrade($class, static function(PlayerActionPacket113 $packet, Legacy113Session $session) use ($upgrade) : array{
+					$break = BlockTranslator::breakAction($packet, $session);
+					return $break !== null ? [$break] : $upgrade($packet, $session);
+				});
+			}else{
+				$registry->upgrade($class, $upgrade);
+			}
+		}
+		foreach($base->getDowngradable() as $class){
+			$downgrade = $base->getDowngrader($class) ?? throw new \LogicException("Missing downgrader for $class");
+			if($class === AddPlayerPacket::class){
+				$registry->downgrade($class, static function(AddPlayerPacket $packet, Legacy113Session $session) use ($downgrade) : array{
+					$result = $downgrade($packet, $session);
+					foreach($result as $legacy){
+						if($legacy instanceof AddPlayerPacket113){
+							$legacy->heldItem = ItemMap113::toLegacy($packet->item->getItemStack());
+						}
+					}
+					return $result;
+				});
+			}else{
+				$registry->downgrade($class, $downgrade);
+			}
+		}
 	}
 }

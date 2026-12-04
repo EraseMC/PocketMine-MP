@@ -61,6 +61,8 @@ final class Legacy113Session{
 	private ByteBufferWriter $writer;
 	private InputSynthesizer $inputSynthesizer;
 	private EntityState $entityState;
+	private InventoryState $inventoryState;
+	private BlockInteractionState $blockInteractionState;
 	private bool $ready = false;
 	/** @var ClientboundPacket[] */
 	private array $held = [];
@@ -75,6 +77,8 @@ final class Legacy113Session{
 		$this->writer = new ByteBufferWriter();
 		$this->inputSynthesizer = new InputSynthesizer();
 		$this->entityState = new EntityState();
+		$this->inventoryState = new InventoryState();
+		$this->blockInteractionState = new BlockInteractionState();
 	}
 
 	public function getSession() : NetworkSession{ return $this->session; }
@@ -82,6 +86,10 @@ final class Legacy113Session{
 	public function getInputSynthesizer() : InputSynthesizer{ return $this->inputSynthesizer; }
 
 	public function getEntityState() : EntityState{ return $this->entityState; }
+
+	public function getInventoryState() : InventoryState{ return $this->inventoryState; }
+
+	public function getBlockInteractionState() : BlockInteractionState{ return $this->blockInteractionState; }
 
 	/**
 	 * Whether a decompressed initial batch holds the login of a protocol 113 client: one packet whose single-byte
