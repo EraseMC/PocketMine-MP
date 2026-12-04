@@ -59,6 +59,8 @@ final class Legacy113Session{
 
 	private TranslatorRegistry $translators;
 	private ByteBufferWriter $writer;
+	private InputSynthesizer $inputSynthesizer;
+	private EntityState $entityState;
 	private bool $ready = false;
 	/** @var ClientboundPacket[] */
 	private array $held = [];
@@ -71,9 +73,15 @@ final class Legacy113Session{
 	){
 		$this->translators = $translators ?? TranslatorRegistry::default();
 		$this->writer = new ByteBufferWriter();
+		$this->inputSynthesizer = new InputSynthesizer();
+		$this->entityState = new EntityState();
 	}
 
 	public function getSession() : NetworkSession{ return $this->session; }
+
+	public function getInputSynthesizer() : InputSynthesizer{ return $this->inputSynthesizer; }
+
+	public function getEntityState() : EntityState{ return $this->entityState; }
 
 	/**
 	 * Whether a decompressed initial batch holds the login of a protocol 113 client: one packet whose single-byte

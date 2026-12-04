@@ -12,8 +12,11 @@ declare(strict_types=1);
 namespace pocketmine\network\mcpe\legacy\v113\translate;
 
 use pocketmine\network\mcpe\legacy\v113\protocol\AdventureSettingsPacket113;
+use pocketmine\network\mcpe\legacy\v113\protocol\ContainerClosePacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\ContainerSetContentPacket113;
-use pocketmine\network\mcpe\legacy\v113\protocol\MovePlayerPacket113;
+use pocketmine\network\mcpe\legacy\v113\protocol\ContainerSetSlotPacket113;
+use pocketmine\network\mcpe\legacy\v113\protocol\InteractPacket113;
+use pocketmine\network\mcpe\legacy\v113\protocol\LevelSoundEventPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\PlayStatusPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\SetDifficultyPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\SetPlayerGameTypePacket113;
@@ -23,11 +26,18 @@ use pocketmine\network\mcpe\legacy\v113\protocol\StartGamePacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\types\Attribute113;
 use pocketmine\network\mcpe\legacy\v113\protocol\types\ItemStack113;
 use pocketmine\network\mcpe\legacy\v113\protocol\UpdateAttributesPacket113;
+use pocketmine\network\mcpe\legacy\v113\protocol\UseItemPacket113;
 use pocketmine\network\mcpe\legacy\v113\session\Legacy113Session;
 use pocketmine\network\mcpe\protocol\AdventureSettingsPacket;
+use pocketmine\network\mcpe\protocol\AvailableActorIdentifiersPacket;
+use pocketmine\network\mcpe\protocol\AvailableCommandsPacket;
+use pocketmine\network\mcpe\protocol\BiomeDefinitionListPacket;
+use pocketmine\network\mcpe\protocol\CreativeContentPacket;
+use pocketmine\network\mcpe\protocol\InventoryContentPacket;
+use pocketmine\network\mcpe\protocol\InventorySlotPacket;
+use pocketmine\network\mcpe\protocol\NetworkChunkPublisherUpdatePacket;
 use pocketmine\network\mcpe\protocol\PlayStatusPacket;
 use pocketmine\network\mcpe\protocol\SetDifficultyPacket;
-use pocketmine\network\mcpe\protocol\SetLocalPlayerAsInitializedPacket;
 use pocketmine\network\mcpe\protocol\SetPlayerGameTypePacket;
 use pocketmine\network\mcpe\protocol\SetSpawnPositionPacket;
 use pocketmine\network\mcpe\protocol\SetTimePacket;
@@ -42,8 +52,7 @@ use function min;
 use function range;
 
 /**
- * Packets of the spawn sequence. The temporary parts (empty inventory before PLAYER_SPAWN, first movement only
- * marking the client ready) are replaced by the inventory and movement translators of later stages.
+ * Packets of the spawn sequence.
  */
 final class SpawnTranslator implements Translator{
 	private const INT32_MIN = -2147483648;
@@ -84,6 +93,20 @@ final class SpawnTranslator implements Translator{
 	}
 
 	public function register(TranslatorRegistry $registry) : void{
+		$registry->ignore(InteractPacket113::class, "stage 4: entity interaction. Mouseover has no gameplay action");
+		$registry->ignore(UseItemPacket113::class, "stage 4/5: item interaction");
+		$registry->ignore(LevelSoundEventPacket113::class, "stage 4: gameplay sounds");
+		$registry->ignore(ContainerSetSlotPacket113::class, "stage 5: classic inventory");
+		$registry->ignore(ContainerClosePacket113::class, "stage 5: classic inventory");
+
+		$registry->drop(AvailableActorIdentifiersPacket::class, "1.1 uses built-in numeric actor IDs");
+		$registry->drop(BiomeDefinitionListPacket::class, "1.1 uses built-in biome IDs");
+		$registry->drop(NetworkChunkPublisherUpdatePacket::class, "1.1 receives chunks without a publisher update");
+		$registry->drop(CreativeContentPacket::class, "stage 5: classic creative inventory");
+		$registry->drop(AvailableCommandsPacket::class, "stage 6: legacy command descriptions");
+		$registry->drop(InventoryContentPacket::class, "stage 5: classic inventory");
+		$registry->drop(InventorySlotPacket::class, "stage 5: classic inventory");
+
 		$registry->downgrade(StartGamePacket::class, static function(StartGamePacket $packet, Legacy113Session $session) : array{
 			$settings = $packet->levelSettings;
 			return [StartGamePacket113::create(
@@ -155,15 +178,6 @@ final class SpawnTranslator implements Translator{
 				ContainerSetContentPacket113::create(ContainerSetContentPacket113::WINDOW_ARMOR, $uniqueId, array_fill(0, 4, $air), []),
 				PlayStatusPacket113::create($packet->status)
 			];
-		});
-
-		//TODO stage 3: the movement translator also turns every MovePlayer into player input
-		$registry->upgrade(MovePlayerPacket113::class, static function(MovePlayerPacket113 $packet, Legacy113Session $session) : array{
-			if($session->isReady()){
-				return [];
-			}
-			$session->markReady();
-			return [SetLocalPlayerAsInitializedPacket::create($packet->entityRuntimeId)];
 		});
 	}
 }
