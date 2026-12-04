@@ -26,6 +26,7 @@ namespace pocketmine\network\mcpe\handler;
 use pocketmine\nbt\tag\CompoundTag;
 use pocketmine\network\mcpe\cache\CraftingDataCache;
 use pocketmine\network\mcpe\cache\StaticPacketCache;
+use pocketmine\network\mcpe\legacy\v113\Legacy113;
 use pocketmine\network\mcpe\InventoryManager;
 use pocketmine\network\mcpe\NetworkSession;
 use pocketmine\network\mcpe\protocol\ItemRegistryPacket;
@@ -184,8 +185,11 @@ class PreSpawnPacketHandler extends PacketHandler{
 			$this->session->getLogger()->debug("Sending creative inventory data");
 			$this->inventoryManager->syncCreative();
 
-			$this->session->getLogger()->debug("Sending crafting data");
-			$this->session->addToSendBuffer(CraftingDataCache::getInstance($protocolId)->getEncodedCache($this->server->getCraftingManager()));
+			//the cache holds already encoded packets of the base protocol, which a 1.1 client would misread
+			if(!Legacy113::is($this->session)){
+				$this->session->getLogger()->debug("Sending crafting data");
+				$this->session->addToSendBuffer(CraftingDataCache::getInstance($protocolId)->getEncodedCache($this->server->getCraftingManager()));
+			}
 
 			$this->session->getLogger()->debug("Sending player list");
 			$this->session->syncPlayerList($this->server->getOnlinePlayers());
