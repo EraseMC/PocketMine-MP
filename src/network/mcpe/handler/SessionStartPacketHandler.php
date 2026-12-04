@@ -24,6 +24,7 @@ declare(strict_types=1);
 namespace pocketmine\network\mcpe\handler;
 
 use pocketmine\lang\KnownTranslationFactory;
+use pocketmine\network\mcpe\legacy\v113\Legacy113;
 use pocketmine\network\mcpe\NetworkSession;
 use pocketmine\network\mcpe\protocol\LoginPacket;
 use pocketmine\network\mcpe\protocol\NetworkSettingsPacket;
@@ -105,6 +106,7 @@ final class SessionStartPacketHandler extends PacketHandler{
 
 	protected function isCompatibleProtocol(int $protocolVersion) : bool{
 		return in_array($protocolVersion, ProtocolInfo::ACCEPTED_PROTOCOL, true)
+			|| ($protocolVersion === Legacy113::PROTOCOL && $this->session->getLegacy113() !== null)
 			|| ($protocolVersion === ProtocolInfo::PROTOCOL_1_19_10 && getenv('ERASEMC_TEST_1_19_10') === '1')
 			|| ($protocolVersion === ProtocolInfo::PROTOCOL_1_19_21 && getenv('ERASEMC_TEST_1_19_22') === '1')
 			|| ($protocolVersion === ProtocolInfo::PROTOCOL_1_19_30 && getenv('ERASEMC_TEST_1_19_31') === '1');

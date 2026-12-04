@@ -1,0 +1,210 @@
+<?php
+
+/*
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Lesser General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+
+declare(strict_types=1);
+
+namespace pocketmine\network\mcpe\legacy\v113\session;
+
+use pmmp\encoding\BE;
+use pmmp\encoding\ByteBufferReader;
+use pmmp\encoding\ByteBufferWriter;
+use pmmp\encoding\DataDecodeException;
+use pmmp\encoding\VarInt;
+use pocketmine\network\mcpe\legacy\v113\Legacy113;
+use pocketmine\network\mcpe\legacy\v113\Legacy113Compressor;
+use pocketmine\network\mcpe\legacy\v113\protocol\FullChunkDataPacket113;
+use pocketmine\network\mcpe\legacy\v113\protocol\LoginPacket113;
+use pocketmine\network\mcpe\legacy\v113\protocol\Packet113;
+use pocketmine\network\mcpe\legacy\v113\protocol\PacketPool113;
+use pocketmine\network\mcpe\legacy\v113\serializer\Chunk113Serializer;
+use pocketmine\network\mcpe\legacy\v113\translate\TranslatorRegistry;
+use pocketmine\network\mcpe\NetworkSession;
+use pocketmine\network\mcpe\protocol\ClientboundPacket;
+use pocketmine\network\mcpe\protocol\PacketDecodeException;
+use pocketmine\network\mcpe\protocol\serializer\PacketBatch;
+use pocketmine\network\mcpe\protocol\SetTitlePacket;
+use pocketmine\network\mcpe\protocol\TextPacket;
+use pocketmine\network\mcpe\protocol\ToastRequestPacket;
+use pocketmine\network\FilterNoisyPacketException;
+use pocketmine\network\PacketHandlingException;
+use pocketmine\world\World;
+use function base64_encode;
+use function get_class;
+use function ord;
+use function substr;
+
+/**
+ * Bridges a protocol 113 client to the rest of the server: its packets are decoded with the 113 codec and upgraded
+ * to the packets the server handles for every other client; the server's packets are downgraded on the way out.
+ */
+final class Legacy113Session{
+	/**
+	 * The 1.1 client crashes now and then while it builds its first terrain; these packets wait until it reports
+	 * its first movement, so they never land while the world is still loading.
+	 */
+	private const HELD_UNTIL_READY = [
+		TextPacket::class => true,
+		SetTitlePacket::class => true,
+		ToastRequestPacket::class => true,
+	];
+
+	private static ?PacketPool113 $pool = null;
+	private static ?Chunk113Serializer $chunkSerializer = null;
+
+	private TranslatorRegistry $translators;
+	private ByteBufferWriter $writer;
+	private bool $ready = false;
+	/** @var ClientboundPacket[] */
+	private array $held = [];
+	/** @phpstan-var array<string, true> */
+	private array $reported = [];
+
+	public function __construct(
+		private NetworkSession $session,
+		?TranslatorRegistry $translators = null
+	){
+		$this->translators = $translators ?? TranslatorRegistry::default();
+		$this->writer = new ByteBufferWriter();
+	}
+
+	public function getSession() : NetworkSession{ return $this->session; }
+
+	/**
+	 * Whether a decompressed initial batch holds the login of a protocol 113 client: one packet whose single-byte
+	 * ID is followed directly by the big-endian protocol version (current logins put a varint header there).
+	 */
+	public static function isLoginBatch(string $batch) : bool{
+		try{
+			$reader = new ByteBufferReader($batch);
+			$length = VarInt::readUnsignedInt($reader);
+			if($length < 5 || $length > $reader->getUnreadLength()){
+				return false;
+			}
+			$body = $reader->readByteArray($length);
+		}catch(DataDecodeException){
+			return false;
+		}
+		if(ord($body[0]) !== LoginPacket113::NETWORK_ID){
+			return false;
+		}
+		return BE::readSignedInt(new ByteBufferReader(substr($body, 1, 4))) === Legacy113::PROTOCOL;
+	}
+
+	private static function pool() : PacketPool113{
+		return self::$pool ??= new PacketPool113();
+	}
+
+	/**
+	 * @throws PacketHandlingException
+	 * @throws FilterNoisyPacketException
+	 */
+	public function handleBuffer(string $buffer) : void{
+		$packet = self::pool()->getPacket($buffer);
+		if($packet === null){
+			throw new PacketHandlingException("Unknown 1.1 packet: " . base64_encode(substr($buffer, 0, 64)));
+		}
+		$reader = new ByteBufferReader($buffer);
+		try{
+			$packet->decode($reader);
+		}catch(DataDecodeException | \UnexpectedValueException $e){
+			throw PacketHandlingException::wrap($e, "Error decoding 1.1 " . $packet->getName());
+		}
+		if($reader->getUnreadLength() > 0){
+			$this->session->getLogger()->debug("Still " . $reader->getUnreadLength() . " bytes unread in 1.1 " . $packet->getName());
+		}
+
+		$upgrader = $this->translators->getUpgrader($packet::class);
+		if($upgrader === null){
+			if(!$this->translators->isIgnored($packet::class)){
+				$this->reportOnce("No upgrade for 1.1 " . $packet->getName());
+			}
+			return;
+		}
+		try{
+			$upgradedPackets = $upgrader($packet, $this);
+		}catch(PacketDecodeException | \UnexpectedValueException | \InvalidArgumentException $e){
+			throw PacketHandlingException::wrap($e, "Error upgrading 1.1 " . $packet->getName());
+		}
+		foreach($upgradedPackets as $upgraded){
+			$this->session->handleUpgradedPacket($upgraded);
+			if(!$this->session->isConnected()){
+				return;
+			}
+		}
+	}
+
+	/**
+	 * @return string[] encoded protocol 113 packets
+	 * @phpstan-return list<string>
+	 */
+	public function encode(ClientboundPacket $packet) : array{
+		if(!$this->ready && isset(self::HELD_UNTIL_READY[$packet::class])){
+			$this->held[] = $packet;
+			return [];
+		}
+		$downgrader = $this->translators->getDowngrader($packet::class);
+		if($downgrader === null){
+			if(!$this->translators->isDropped($packet::class)){
+				$this->reportOnce("No 1.1 translation for " . get_class($packet));
+			}
+			return [];
+		}
+		$buffers = [];
+		foreach($downgrader($packet, $this) as $legacy){
+			$buffers[] = $this->encodePacket($legacy);
+		}
+		return $buffers;
+	}
+
+	public function encodePacket(Packet113 $packet) : string{
+		$this->writer->clear();
+		$packet->encode($this->writer);
+		return $this->writer->getData();
+	}
+
+	/**
+	 * Returns the compressed batch carrying the chunk in protocol 113 form, or null if the chunk is not loaded.
+	 */
+	public function prepareChunk(World $world, int $chunkX, int $chunkZ) : ?string{
+		$chunk = $world->getChunk($chunkX, $chunkZ);
+		if($chunk === null){
+			return null;
+		}
+		$data = (self::$chunkSerializer ??= new Chunk113Serializer())->serialize($chunk, $chunkX, $chunkZ);
+		$stream = new ByteBufferWriter();
+		PacketBatch::encodeRaw($stream, [$this->encodePacket(FullChunkDataPacket113::create($chunkX, $chunkZ, $data))]);
+		return Legacy113Compressor::getInstance()->compress($stream->getData());
+	}
+
+	public function isReady() : bool{ return $this->ready; }
+
+	/**
+	 * Called once the client has finished loading its world (its first movement). Releases held packets.
+	 */
+	public function markReady() : void{
+		if($this->ready){
+			return;
+		}
+		$this->ready = true;
+		$held = $this->held;
+		$this->held = [];
+		foreach($held as $packet){
+			foreach($this->encode($packet) as $buffer){
+				$this->session->addToSendBuffer($buffer);
+			}
+		}
+	}
+
+	private function reportOnce(string $message) : void{
+		if(!isset($this->reported[$message])){
+			$this->reported[$message] = true;
+			$this->session->getLogger()->debug($message);
+		}
+	}
+}

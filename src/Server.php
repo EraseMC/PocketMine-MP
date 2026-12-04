@@ -55,6 +55,8 @@ use pocketmine\network\mcpe\compression\CompressBatchPromise;
 use pocketmine\network\mcpe\compression\CompressBatchTask;
 use pocketmine\network\mcpe\compression\Compressor;
 use pocketmine\network\mcpe\compression\ZlibCompressor;
+use pocketmine\network\mcpe\legacy\v113\Legacy113;
+use pocketmine\network\mcpe\legacy\v113\session\Legacy113PacketBroadcaster;
 use pocketmine\network\mcpe\convert\TypeConverter;
 use pocketmine\network\mcpe\encryption\EncryptionContext;
 use pocketmine\network\mcpe\EntityEventBroadcaster;
@@ -2082,7 +2084,9 @@ class Server{
 	}
 
 	public function getPacketBroadcaster(int $protocolId) : PacketBroadcaster{
-		return $this->packetBroadcasters[$protocolId] ??= new StandardPacketBroadcaster($this, $protocolId);
+		return $this->packetBroadcasters[$protocolId] ??= ($protocolId === Legacy113::PROTOCOL ?
+			new Legacy113PacketBroadcaster() :
+			new StandardPacketBroadcaster($this, $protocolId));
 	}
 
 	public function getEntityEventBroadcaster(PacketBroadcaster $packetBroadcaster, TypeConverter $typeConverter) : EntityEventBroadcaster{

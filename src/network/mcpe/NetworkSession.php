@@ -62,6 +62,8 @@ use pocketmine\network\mcpe\handler\PreSpawnPacketHandler;
 use pocketmine\network\mcpe\handler\ResourcePacksPacketHandler;
 use pocketmine\network\mcpe\handler\SessionStartPacketHandler;
 use pocketmine\network\mcpe\handler\SpawnResponsePacketHandler;
+use pocketmine\network\mcpe\legacy\v113\Legacy113Compressor;
+use pocketmine\network\mcpe\legacy\v113\session\Legacy113Session;
 use pocketmine\network\mcpe\protocol\AdventureSettingsPacket;
 use pocketmine\network\mcpe\protocol\AvailableCommandsPacket;
 use pocketmine\network\mcpe\protocol\BlockActorDataPacket;
@@ -200,6 +202,7 @@ class NetworkSession{
 	private \SplQueue $compressedQueue;
 	private bool $forceAsyncCompression = true;
 	private ?int $protocolId = null;
+	private ?Legacy113Session $legacy113 = null;
 	protected bool $enableCompression = false; //disabled until handshake completed
 
 	private int $nextAckReceiptId = 0;
@@ -475,6 +478,10 @@ class NetworkSession{
 				[$decompressed, $legacyCompression] = InitialPacketBatch::decode($payload, $this->compressor, $this->packetPool);
 				if($legacyCompression){
 					$this->enableCompression = true;
+					if(Legacy113Session::isLoginBatch($decompressed) && $this->server->getConfigGroup()->getPropertyBool(YmlServerProperties::NETWORK_LEGACY_113, false)){
+						$this->legacy113 = new Legacy113Session($this);
+						$this->compressor = Legacy113Compressor::getInstance();
+					}
 				}
 			}elseif($this->enableCompression){
 				if($this->protocolId >= ProtocolInfo::PROTOCOL_1_20_60){
@@ -527,6 +534,17 @@ class NetworkSession{
 					}
 
 					$this->gamePacketLimiter->decrement();
+					if($this->legacy113 !== null){
+						try{
+							$this->legacy113->handleBuffer($buffer);
+						}catch(FilterNoisyPacketException){
+							$this->noisyPacketBuffer = $buffer;
+						}
+						if(!$this->isConnected()){
+							break;
+						}
+						continue;
+					}
 					$packet = $this->packetPool->getPacket($buffer);
 					if($packet === null){
 						$this->logger->debug("Unknown packet: " . base64_encode($buffer));
@@ -643,6 +661,42 @@ class NetworkSession{
 		}
 	}
 
+	/**
+	 * @internal
+	 * Handles a packet that a protocol translation layer has already decoded and upgraded from an older protocol.
+	 *
+	 * @throws PacketHandlingException
+	 * @throws FilterNoisyPacketException
+	 */
+	public function handleUpgradedPacket(ServerboundPacket $packet) : void{
+		$timings = Timings::getReceiveDataPacketTimings($packet);
+		$timings->startTiming();
+		try{
+			if(DataPacketReceiveEvent::hasHandlers()){
+				$ev = new DataPacketReceiveEvent($this, $packet);
+				$ev->call();
+				if($ev->isCancelled()){
+					return;
+				}
+			}
+			$handlerTimings = Timings::getHandleDataPacketTimings($packet);
+			$handlerTimings->startTiming();
+			try{
+				if($this->handler === null || !$packet->handle($this->handler)){
+					$this->logger->debug("Handler rejected upgraded " . $packet->getName());
+				}
+			}finally{
+				$handlerTimings->stopTiming();
+			}
+		}finally{
+			$timings->stopTiming();
+		}
+	}
+
+	public function getLegacy113() : ?Legacy113Session{
+		return $this->legacy113;
+	}
+
 	public function handleAckReceipt(int $receiptId) : void{
 		if(!$this->connected){
 			return;
@@ -685,10 +739,19 @@ class NetworkSession{
 			if($ackReceiptResolver !== null){
 				$this->sendBufferAckPromises[] = $ackReceiptResolver;
 			}
-			$writer = new ByteBufferWriter();
-			foreach($packets as $evPacket){
-				$writer->clear(); //memory reuse let's gooooo
-				$this->addToSendBuffer(self::encodePacketTimed($writer, $this->getProtocolId(), $evPacket));
+			$legacy113 = $this->legacy113;
+			if($legacy113 !== null){
+				foreach($packets as $evPacket){
+					foreach($legacy113->encode($evPacket) as $buffer){
+						$this->addToSendBuffer($buffer);
+					}
+				}
+			}else{
+				$writer = new ByteBufferWriter();
+				foreach($packets as $evPacket){
+					$writer->clear(); //memory reuse let's gooooo
+					$this->addToSendBuffer(self::encodePacketTimed($writer, $this->getProtocolId(), $evPacket));
+				}
 			}
 			if($immediate){
 				$this->flushGamePacketQueue();
@@ -1008,6 +1071,11 @@ class NetworkSession{
 		if(!$this->connected){
 			return;
 		}
+		if($this->legacy113 !== null){
+			//1.1 chains may still verify against the old Mojang root, but they carry no XUID: never treat them as Xbox-authenticated
+			$authenticated = false;
+			$authRequired = false;
+		}
 		if($error === null){
 			if($authenticated && !($this->info instanceof XboxLivePlayerInfo)){
 				$error = "Expected XUID but none found";
@@ -1117,7 +1185,8 @@ class NetworkSession{
 		}
 
 		// Skip handshake if the transport layer already provides encryption and client identity.
-		if(EncryptionContext::$ENABLED && !($this->transportEncrypted && $this->transportIdentityKey !== null)){
+		//1.1 clients predate encryption of game traffic
+		if(EncryptionContext::$ENABLED && $this->legacy113 === null && !($this->transportEncrypted && $this->transportIdentityKey !== null)){
 			$this->server->getAsyncPool()->submitTask(new PrepareEncryptionTask($clientPubKey, function(string $encryptionKey, string $handshakeJwt) : void{
 				if(!$this->connected){
 					return;
@@ -1471,6 +1540,16 @@ class NetworkSession{
 	 */
 	public function startUsingChunk(int $chunkX, int $chunkZ, \Closure $onCompletion) : void{
 		$world = $this->player->getLocation()->getWorld();
+		if($this->legacy113 !== null){
+			$chunkPacket = $this->legacy113->prepareChunk($world, $chunkX, $chunkZ);
+			if($chunkPacket !== null){
+				$this->sendChunkPacket($chunkPacket, $onCompletion, $world, $chunkX, $chunkZ);
+			}else{
+				$this->logger->debug("Chunk $chunkX $chunkZ is not loaded, nothing to send to the 1.1 client");
+				$onCompletion();
+			}
+			return;
+		}
 		$promiseOrPacket = ChunkCache::getInstance($world, $this->compressor)->request($chunkX, $chunkZ, $this->getTypeConverter());
 		if(is_string($promiseOrPacket)){
 			$this->sendChunkPacket($promiseOrPacket, $onCompletion, $world, $chunkX, $chunkZ);

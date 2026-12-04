@@ -32,6 +32,8 @@ use pocketmine\network\mcpe\auth\ProcessOpenIdLoginTask;
 use pocketmine\network\mcpe\auth\ProcessSelfSignedLoginTask;
 use pocketmine\network\mcpe\JwtException;
 use pocketmine\network\mcpe\JwtUtils;
+use pocketmine\network\mcpe\legacy\v113\Legacy113;
+use pocketmine\network\mcpe\legacy\v113\session\Legacy113ClientData;
 use pocketmine\network\mcpe\LegacyClientProfile;
 use pocketmine\network\mcpe\NetworkSession;
 use pocketmine\network\mcpe\protocol\LoginPacket;
@@ -245,6 +247,11 @@ class LoginPacketHandler extends PacketHandler{
 					}
 				}
 
+				$legacy113 = Legacy113::is($this->session);
+				if($legacy113){
+					//1.1 clients that are not signed in to Xbox Live send no XUID; these players are never Xbox-identified
+					$claimsArray["extraData"]["XUID"] = "";
+				}
 				try{
 					$claims = $this->defaultJsonMapper("Self-signed auth JWT 'extraData'")->map($claimsArray["extraData"], new LegacyAuthIdentityData());
 				}catch(\JsonMapper_Exception $e){
@@ -256,7 +263,7 @@ class LoginPacketHandler extends PacketHandler{
 				}
 				$legacyUuid = Uuid::fromString($claims->identity);
 				$username = $claims->displayName;
-				$xuid = $this->proxiedXuid ?? ($this->proxied || $this->session->getProtocolId() >= ProtocolInfo::PROTOCOL_1_21_93 ? "" : $claims->XUID);
+				$xuid = $legacy113 ? "" : $this->proxiedXuid ?? ($this->proxied || $this->session->getProtocolId() >= ProtocolInfo::PROTOCOL_1_21_93 ? "" : $claims->XUID);
 
 				$authRequired = $this->processLoginCommon($packet, $username, $legacyUuid, $xuid, $clientData);
 				if($authRequired === null){
@@ -313,7 +320,8 @@ class LoginPacketHandler extends PacketHandler{
 		$ev = new PlayerPreLoginEvent(
 			$playerInfo,
 			$this->session,
-			$this->server->requiresAuthentication()
+			//1.1 clients cannot sign in to Xbox Live; the server verifies these players itself
+			$this->server->requiresAuthentication() && !Legacy113::is($this->session)
 		);
 		if($this->server->getNetwork()->getValidConnectionCount() > $this->server->getMaxPlayers()){
 			$ev->setKickFlag(PlayerPreLoginEvent::KICK_FLAG_SERVER_FULL, KnownTranslationFactory::disconnectionScreen_serverFull());
@@ -437,6 +445,9 @@ class LoginPacketHandler extends PacketHandler{
 			}
 		}
 
+		if(Legacy113::is($this->session)){
+			$clientDataClaims = Legacy113ClientData::upgrade($clientDataClaims);
+		}
 		$mapper = $this->defaultJsonMapper("ClientData JWT body");
 		try{
 			$clientData = $mapper->map($clientDataClaims, new ClientData());
