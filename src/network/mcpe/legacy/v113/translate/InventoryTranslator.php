@@ -155,18 +155,25 @@ final class InventoryTranslator implements Translator{
 
 	/** @return list<ContainerClosePacket> */
 	private static function clientClose(ContainerClosePacket113 $packet, Legacy113Session $session) : array{
-		if($packet->windowId === 0xff){
-			if($session->getInventoryState()->getOpenWindowId() === null){
+		$state = $session->getInventoryState();
+		$id = $packet->windowId;
+		if($id === 0xff){
+			$openId = $state->getOpenWindowId();
+			if($openId === null){
 				$session->getClassicInventory()->close();
+				return [];
 			}
-			return [];
+			if($state->getOpenWindowType() !== ContainerOpenPacket113::TYPE_WORKBENCH){
+				return [];
+			}
+			$id = $openId;
 		}
-		if(!InventoryState::isDynamicWindow($packet->windowId) ||
-			$session->getSession()->getInvManager()?->getCurrentWindowId() !== $packet->windowId){
+		if(!InventoryState::isDynamicWindow($id) ||
+			$session->getSession()->getInvManager()?->getCurrentWindowId() !== $id){
 			return [];
 		}
 		$session->getClassicInventory()->close();
-		return [ContainerClosePacket::create($packet->windowId, WindowTypes::CONTAINER, false)];
+		return [ContainerClosePacket::create($id, WindowTypes::CONTAINER, false)];
 	}
 
 	private static function window(int $id, InventoryState $state) : ?int{

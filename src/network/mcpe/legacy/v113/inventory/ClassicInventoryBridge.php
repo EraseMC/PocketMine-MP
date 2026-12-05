@@ -123,9 +123,13 @@ final class ClassicInventoryBridge{
 			return;
 		}
 		$window = $this->session->getInventoryState();
-		$grid = $player->getCurrentWindow() instanceof CraftingTableInventory && $window->isOpenWindow($packet->windowId) ? 3 :
+		// 1.1.5 may report the player inventory ID while crafting at a workbench.
+		$atWorkbench = $player->getCurrentWindow() instanceof CraftingTableInventory &&
+			$window->getOpenWindowId() !== null &&
+			($window->isOpenWindow($packet->windowId) || $packet->windowId === ContainerSetContentPacket113::WINDOW_INVENTORY);
+		$grid = $atWorkbench ? 3 :
 			($player->getCurrentWindow() === null && $packet->windowId === ContainerSetContentPacket113::WINDOW_INVENTORY ? 2 : 0);
-		$craft = $grid !== 0 ? $this->crafting?->resolve($packet, $grid) : null;
+		$craft = $grid !== 0 ? $this->crafting?->resolve($packet, $grid, $this->reconciler->pendingIngredientCounts()) : null;
 		if($craft === null){
 			$this->reconciler->reset();
 		}else{

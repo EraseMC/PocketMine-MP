@@ -119,6 +119,22 @@ final class ClassicInventoryReconciler{
 		return isset($this->slots[$window][$slot]);
 	}
 
+	/** @return array<string, int> */
+	public function pendingIngredientCounts() : array{
+		$counts = [];
+		foreach($this->slots as $entries){
+			foreach($entries as [$old, $next]){
+				foreach([[ItemMap113::toLegacy($old), 1], [$next, -1]] as [$stack, $sign]){
+					if($stack->id > 0){
+						$key = ClassicCraft::key($stack);
+						$counts[$key] = ($counts[$key] ?? 0) + $sign * $stack->count;
+					}
+				}
+			}
+		}
+		return $counts;
+	}
+
 	public function close() : void{
 		$this->reconcile(creativeSettlement: true);
 		$this->reset();

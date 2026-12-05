@@ -252,18 +252,46 @@ final class CraftingCatalog113{
 		return ItemStack113::fromWire($wire->id, $wire->meta, $item->getCount(), $wire->nbt, $wire->canPlaceOn, $wire->canDestroy);
 	}
 
-	public function resolve(CraftingEventPacket113 $packet, int $gridWidth) : ?ClassicCraft{
+	/** @param array<string, int> $pendingIngredients */
+	public function resolve(CraftingEventPacket113 $packet, int $gridWidth, array $pendingIngredients = []) : ?ClassicCraft{
 		$data = $this->recipes[$packet->recipe->toString()] ?? null;
-		if($data === null || count($packet->input) > 9 || count($packet->output) > 9){
-			return null;
-		}
-		[$recipe, $entry, $ingredients, $results] = $data;
-		if(max($entry->width, $entry->height) > $gridWidth || count($ingredients) > $gridWidth ** 2 ||
+		if($data === null || count($packet->input) > 9 || count($packet->output) > 9 ||
 			($packet->type !== CraftingDataPacket113::ENTRY_SHAPELESS && $packet->type !== CraftingDataPacket113::ENTRY_SHAPED)){
 			return null;
 		}
+		$output = self::wireCounts($packet->output);
+		$craft = $this->resolveRecipe($data, $packet, $gridWidth, $output);
+		if($craft !== null || $pendingIngredients === [] || self::iterations($output, ClassicCraft::wireCounts($data[3])) > 0){
+			return $craft;
+		}
 
-		$repetitions = self::iterations(self::wireCounts($packet->output), ClassicCraft::wireCounts($results));
+		// In manual crafting, 1.1.5 can report the UUID of another advertised recipe.
+		foreach($this->recipes as $candidate){
+			$craft = $this->resolveRecipe($candidate, $packet, $gridWidth, $output);
+			if($craft === null){
+				continue;
+			}
+			foreach(Utils::stringifyKeys(ClassicCraft::wireCounts($craft->ingredients)) as $key => $count){
+				if(($pendingIngredients[$key] ?? 0) < $count){
+					continue 2;
+				}
+			}
+			return $craft;
+		}
+		return null;
+	}
+
+	/**
+	 * @param array{CraftingRecipe, Recipe113, list<Item>, list<Item>} $data
+	 * @param array<string, int> $output
+	 */
+	private function resolveRecipe(array $data, CraftingEventPacket113 $packet, int $gridWidth, array $output) : ?ClassicCraft{
+		[$recipe, $entry, $ingredients, $results] = $data;
+		if(max($entry->width, $entry->height) > $gridWidth || count($ingredients) > $gridWidth ** 2){
+			return null;
+		}
+
+		$repetitions = self::iterations($output, ClassicCraft::wireCounts($results));
 		if($repetitions < 1 || $repetitions > self::MAX_REPETITIONS){
 			return null;
 		}

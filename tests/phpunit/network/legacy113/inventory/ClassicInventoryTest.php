@@ -255,9 +255,15 @@ final class ClassicInventoryTest extends TestCase{
 		self::assertNull($catalog->resolve($event, 2));
 		$craft = $catalog->resolve($event, 3);
 		self::assertNotNull($craft);
-		$this->reconciler->craft($craft, 1.0);
 		$this->feed(self::slot(1, 280, 6), 1.2);
 		$this->feed(self::slot(0), 1.3);
+		$event->windowId = 0;
+		$event->recipe = $sticks->uuid;
+		$event->input = [];
+		self::assertNull($catalog->resolve($event, 3, ["5:0" => 2, "280:0" => 2]));
+		$craft = $catalog->resolve($event, 3, $this->reconciler->pendingIngredientCounts());
+		self::assertNotNull($craft);
+		$this->reconciler->craft($craft, 1.4);
 		$this->feed(self::slot(2, 270, 1), 1.8);
 		self::assertCount(2, $this->transactions);
 		self::assertTrue($this->transactions[1]->slots[0][2][1]->equalsExact(VanillaItems::WOODEN_PICKAXE()));
