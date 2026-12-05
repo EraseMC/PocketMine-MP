@@ -16,6 +16,8 @@ use pmmp\encoding\ByteBufferReader;
 use pmmp\encoding\ByteBufferWriter;
 use pmmp\encoding\DataDecodeException;
 use pmmp\encoding\VarInt;
+use pocketmine\entity\Attribute;
+use pocketmine\network\mcpe\cache\ChunkCache;
 use pocketmine\network\mcpe\handler\InGamePacketHandler;
 use pocketmine\network\mcpe\legacy\v113\inventory\ClassicInventoryBridge;
 use pocketmine\network\mcpe\legacy\v113\Legacy113;
@@ -37,6 +39,7 @@ use pocketmine\network\mcpe\protocol\types\InputMode;
 use pocketmine\network\FilterNoisyPacketException;
 use pocketmine\network\PacketHandlingException;
 use pocketmine\player\Player;
+use pocketmine\world\format\Chunk;
 use pocketmine\world\World;
 use function base64_encode;
 use function get_class;
@@ -58,8 +61,17 @@ final class Legacy113Session{
 		SetTitlePacket::class => true,
 	];
 
+	/**
+	 * The 1.1 client runs hunger on its own and only takes the server's values when they arrive, while the server
+	 * sends them only when they change. Where the server never drains food (exhaustion cancelled, as in PvP), the
+	 * client starved on its own, so these attributes are sent again this often.
+	 */
+	private const HUNGER_RESYNC_TICKS = 10;
+	private const HUNGER_ATTRIBUTES = [Attribute::HUNGER, Attribute::SATURATION, Attribute::EXHAUSTION];
+
 	private static ?PacketPool113 $pool = null;
 	private static ?Chunk113Serializer $chunkSerializer = null;
+	private int $hungerResyncTicks = 0;
 
 	private TranslatorRegistry $translators;
 	private ByteBufferWriter $writer;
@@ -126,6 +138,22 @@ final class Legacy113Session{
 	public function tickUi() : void{
 		$this->formFallback->tick();
 		$this->scoreboardFallback->tick($this);
+		$this->resyncHunger();
+	}
+
+	private function resyncHunger() : void{
+		if(++$this->hungerResyncTicks < self::HUNGER_RESYNC_TICKS){
+			return;
+		}
+		$this->hungerResyncTicks = 0;
+		$player = $this->session->getPlayer();
+		if(!$this->ready || $player === null || !$player->isAlive()){
+			return;
+		}
+		$attributes = $player->getAttributeMap();
+		foreach(self::HUNGER_ATTRIBUTES as $id){
+			$attributes->get($id)?->markSynchronized(false);
+		}
 	}
 
 	public function sendCraftingData() : void{
@@ -300,16 +328,19 @@ final class Legacy113Session{
 
 	/**
 	 * Returns the compressed batch carrying the chunk in protocol 113 form, or null if the chunk is not loaded.
+	 * The batch is the same for every 1.1 client, so it is kept in the world's chunk cache of the 1.1 compressor under
+	 * protocol 113 and built again only after the chunk changes.
 	 */
 	public function prepareChunk(World $world, int $chunkX, int $chunkZ) : ?string{
-		$chunk = $world->getChunk($chunkX, $chunkZ);
-		if($chunk === null){
-			return null;
-		}
-		$data = (self::$chunkSerializer ??= new Chunk113Serializer())->serialize($chunk, $chunkX, $chunkZ);
-		$stream = new ByteBufferWriter();
-		PacketBatch::encodeRaw($stream, [$this->encodePacket(FullChunkDataPacket113::create($chunkX, $chunkZ, $data))]);
-		return Legacy113Compressor::getInstance()->compress($stream->getData());
+		$compressor = Legacy113Compressor::getInstance();
+		return ChunkCache::getInstance($world, $compressor)->requestSync($chunkX, $chunkZ, Legacy113::PROTOCOL,
+			function(Chunk $chunk) use ($chunkX, $chunkZ, $compressor) : string{
+				$data = (self::$chunkSerializer ??= new Chunk113Serializer())->serialize($chunk, $chunkX, $chunkZ);
+				$stream = new ByteBufferWriter();
+				PacketBatch::encodeRaw($stream, [$this->encodePacket(FullChunkDataPacket113::create($chunkX, $chunkZ, $data))]);
+				return $compressor->compress($stream->getData());
+			}
+		);
 	}
 
 	public function isReady() : bool{ return $this->ready; }
