@@ -61,6 +61,7 @@ final class ClassicInventoryTicker implements NetworkInterface{
 				unset($this->sessions[$session]);
 			}else{
 				$session->getClassicInventory()->tick();
+				$session->tickUi();
 			}
 		}
 	}

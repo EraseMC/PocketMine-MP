@@ -30,6 +30,7 @@ final class Translators implements Translator{
 			new SpawnTranslator(),
 			new ChatTranslator(),
 			new InterfaceTranslator(),
+			new UiTranslator(),
 			new EntityTranslator(),
 			new self(),
 			new InventoryTranslator(),

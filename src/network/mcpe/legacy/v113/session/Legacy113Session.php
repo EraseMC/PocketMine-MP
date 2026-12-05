@@ -32,7 +32,6 @@ use pocketmine\network\mcpe\protocol\PacketDecodeException;
 use pocketmine\network\mcpe\protocol\serializer\PacketBatch;
 use pocketmine\network\mcpe\protocol\SetTitlePacket;
 use pocketmine\network\mcpe\protocol\TextPacket;
-use pocketmine\network\mcpe\protocol\ToastRequestPacket;
 use pocketmine\network\FilterNoisyPacketException;
 use pocketmine\network\PacketHandlingException;
 use pocketmine\player\Player;
@@ -54,7 +53,6 @@ final class Legacy113Session{
 	private const HELD_UNTIL_READY = [
 		TextPacket::class => true,
 		SetTitlePacket::class => true,
-		ToastRequestPacket::class => true,
 	];
 
 	private static ?PacketPool113 $pool = null;
@@ -66,6 +64,8 @@ final class Legacy113Session{
 	private EntityState $entityState;
 	private InventoryState $inventoryState;
 	private ClassicInventoryBridge $classicInventory;
+	private FormFallback $formFallback;
+	private ScoreboardFallback $scoreboardFallback;
 	private BlockInteractionState $blockInteractionState;
 	private ?PacketCapture113 $capture;
 	private int $pendingSwings = 0;
@@ -87,6 +87,8 @@ final class Legacy113Session{
 		$this->entityState = new EntityState();
 		$this->inventoryState = new InventoryState();
 		$this->classicInventory = new ClassicInventoryBridge($this);
+		$this->formFallback = new FormFallback($this);
+		$this->scoreboardFallback = new ScoreboardFallback();
 		$this->blockInteractionState = new BlockInteractionState();
 		$this->capture = PacketCapture113::open($session->getIp() . "-" . $session->getPort());
 	}
@@ -100,6 +102,15 @@ final class Legacy113Session{
 	public function getInventoryState() : InventoryState{ return $this->inventoryState; }
 
 	public function getClassicInventory() : ClassicInventoryBridge{ return $this->classicInventory; }
+
+	public function getFormFallback() : FormFallback{ return $this->formFallback; }
+
+	public function getScoreboardFallback() : ScoreboardFallback{ return $this->scoreboardFallback; }
+
+	public function tickUi() : void{
+		$this->formFallback->tick();
+		$this->scoreboardFallback->tick($this);
+	}
 
 	public function sendCraftingData() : void{
 		$this->classicInventory->sendCraftingData();
@@ -201,6 +212,9 @@ final class Legacy113Session{
 			$this->session->getLogger()->debug("Still " . $reader->getUnreadLength() . " bytes unread in 1.1 " . $packet->getName());
 		}
 
+		if($this->formFallback->handle($packet)){
+			return;
+		}
 		$upgrader = $this->translators->getUpgrader($packet::class);
 		if($upgrader === null){
 			if(!$this->translators->isIgnored($packet::class)){
