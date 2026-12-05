@@ -12,6 +12,7 @@ declare(strict_types=1);
 namespace pocketmine\network\mcpe\legacy\v113\translate;
 
 use PHPUnit\Framework\TestCase;
+use pocketmine\network\mcpe\legacy\v113\protocol\CommandStepPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\AnimatePacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\ContainerClosePacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\ContainerSetSlotPacket113;
@@ -66,7 +67,7 @@ final class TranslatorRegistryTest extends TestCase{
 		foreach([
 			MovePlayerPacket113::class, PlayerActionPacket113::class, AnimatePacket113::class, TextPacket113::class,
 			InteractPacket113::class, UseItemPacket113::class, ContainerSetSlotPacket113::class, ContainerClosePacket113::class,
-			MobEquipmentPacket113::class, RemoveBlockPacket113::class,
+			MobEquipmentPacket113::class, RemoveBlockPacket113::class, CommandStepPacket113::class,
 		] as $class){
 			self::assertNotNull($registry->getUpgrader($class), $class);
 		}
@@ -76,12 +77,12 @@ final class TranslatorRegistryTest extends TestCase{
 			SetActorMotionPacket::class, AddPlayerPacket::class, RemoveActorPacket::class, AnimatePacket::class, ActorEventPacket::class, TextPacket::class,
 			InventoryContentPacket::class, InventorySlotPacket::class, MobEquipmentPacket::class, MobArmorEquipmentPacket::class, CreativeContentPacket::class,
 			ContainerClosePacket::class, UpdateBlockPacket::class, UpdateBlockSyncedPacket::class, LevelEventPacket::class, LevelSoundEventPacket::class,
-			BlockEventPacket::class, BlockActorDataPacket::class, AddItemActorPacket::class, TakeItemActorPacket::class,
+			BlockEventPacket::class, BlockActorDataPacket::class, AddItemActorPacket::class, TakeItemActorPacket::class, AvailableCommandsPacket::class,
 		] as $class){
 			self::assertNotNull($registry->getDowngrader($class), $class);
 		}
 		foreach([
-			AvailableActorIdentifiersPacket::class, BiomeDefinitionListPacket::class, NetworkChunkPublisherUpdatePacket::class, AvailableCommandsPacket::class,
+			AvailableActorIdentifiersPacket::class, BiomeDefinitionListPacket::class, NetworkChunkPublisherUpdatePacket::class,
 		] as $class){
 			self::assertTrue($registry->isDropped($class), $class);
 		}

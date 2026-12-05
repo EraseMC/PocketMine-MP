@@ -13,8 +13,10 @@ namespace pocketmine\network\mcpe\legacy\v113\translate;
 
 use pocketmine\lang\Language;
 use pocketmine\network\mcpe\legacy\v113\convert\TextSanitizer113;
+use pocketmine\network\mcpe\legacy\v113\protocol\SetTitlePacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\TextPacket113;
 use pocketmine\network\mcpe\legacy\v113\session\Legacy113Session;
+use pocketmine\network\mcpe\protocol\SetTitlePacket;
 use pocketmine\network\mcpe\protocol\TextPacket;
 use pocketmine\Server;
 use function array_map;
@@ -26,6 +28,21 @@ final class ChatTranslator implements Translator{
 	public function __construct(private ?Language $language = null){}
 
 	public function register(TranslatorRegistry $registry) : void{
+		$registry->downgrade(SetTitlePacket::class, function(SetTitlePacket $packet, Legacy113Session $session) : array{
+			$type = match($packet->type){
+				SetTitlePacket::TYPE_SET_TITLE_JSON => SetTitlePacket113::TYPE_SET_TITLE,
+				SetTitlePacket::TYPE_SET_SUBTITLE_JSON => SetTitlePacket113::TYPE_SET_SUBTITLE,
+				SetTitlePacket::TYPE_SET_ACTIONBAR_MESSAGE_JSON => SetTitlePacket113::TYPE_SET_ACTIONBAR_MESSAGE,
+				default => $packet->type
+			};
+			if($type < SetTitlePacket113::TYPE_CLEAR_TITLE || $type > SetTitlePacket113::TYPE_SET_ANIMATION_TIMES){
+				return [];
+			}
+			$text = $type === $packet->type ? $packet->text : ($this->renderComponent(json_decode($packet->text, true, 64)) ?? "");
+			return [SetTitlePacket113::create(
+				$type, TextSanitizer113::clean($text), $packet->fadeInTime, $packet->stayTime, $packet->fadeOutTime
+			)];
+		});
 		$registry->upgrade(TextPacket113::class, static function(TextPacket113 $packet, Legacy113Session $session) : array{
 			if($packet->type !== TextPacket113::TYPE_CHAT){
 				return [];

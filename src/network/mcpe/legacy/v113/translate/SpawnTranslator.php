@@ -23,7 +23,6 @@ use pocketmine\network\mcpe\legacy\v113\protocol\UpdateAttributesPacket113;
 use pocketmine\network\mcpe\legacy\v113\session\Legacy113Session;
 use pocketmine\network\mcpe\protocol\AdventureSettingsPacket;
 use pocketmine\network\mcpe\protocol\AvailableActorIdentifiersPacket;
-use pocketmine\network\mcpe\protocol\AvailableCommandsPacket;
 use pocketmine\network\mcpe\protocol\BiomeDefinitionListPacket;
 use pocketmine\network\mcpe\protocol\NetworkChunkPublisherUpdatePacket;
 use pocketmine\network\mcpe\protocol\PlayStatusPacket;
@@ -88,7 +87,6 @@ final class SpawnTranslator implements Translator{
 		$registry->drop(AvailableActorIdentifiersPacket::class, "1.1 uses built-in numeric actor IDs");
 		$registry->drop(BiomeDefinitionListPacket::class, "1.1 uses built-in biome IDs");
 		$registry->drop(NetworkChunkPublisherUpdatePacket::class, "1.1 receives chunks without a publisher update");
-		$registry->drop(AvailableCommandsPacket::class, "stage 6: legacy command descriptions");
 
 		$registry->downgrade(StartGamePacket::class, static function(StartGamePacket $packet, Legacy113Session $session) : array{
 			$settings = $packet->levelSettings;
