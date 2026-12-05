@@ -33,6 +33,7 @@ use pocketmine\nbt\tag\IntTag;
 use pocketmine\nbt\tag\StringTag;
 use pocketmine\nbt\TreeRoot;
 use pocketmine\network\mcpe\legacy\v113\convert\BlockMap113;
+use pocketmine\network\mcpe\legacy\v113\convert\ItemMap113;
 use pocketmine\network\mcpe\legacy\v113\convert\LevelEventMap113;
 use pocketmine\network\mcpe\legacy\v113\convert\SoundMap113;
 use pocketmine\network\mcpe\legacy\v113\protocol\BlockEntityDataPacket113;
@@ -48,9 +49,11 @@ use pocketmine\network\mcpe\protocol\BlockEventPacket;
 use pocketmine\network\mcpe\protocol\InventoryTransactionPacket;
 use pocketmine\network\mcpe\protocol\LevelEventPacket;
 use pocketmine\network\mcpe\protocol\LevelSoundEventPacket;
+use pocketmine\network\mcpe\protocol\MobEquipmentPacket;
 use pocketmine\network\mcpe\protocol\PlayerActionPacket;
 use pocketmine\network\mcpe\protocol\serializer\NetworkNbtSerializer;
 use pocketmine\network\mcpe\protocol\types\BlockPosition;
+use pocketmine\network\mcpe\protocol\types\inventory\ContainerIds;
 use pocketmine\network\mcpe\protocol\types\inventory\HandSlot;
 use pocketmine\network\mcpe\protocol\types\inventory\ItemStackWrapper;
 use pocketmine\network\mcpe\protocol\types\inventory\PredictedResult;
@@ -128,16 +131,31 @@ final class BlockTranslator implements Translator{
 
 	/** @return list<InventoryTransactionPacket> */
 	private static function useItem(UseItemPacket113 $packet, Legacy113Session $session) : array{
-		$player = $session->getSession()->getPlayer();
+		$network = $session->getSession();
+		$player = $network->getPlayer();
 		if($player === null){
 			return [];
 		}
 		$inAir = $packet->face === -1 || $packet->face === 255;
-		if($inAir && $player->isUsingItem()){
-			return []; // UseItem starts the action; EntityEvent/PlayerAction finishes it.
-		}
 		if(!$inAir && (!self::visibleHeight($packet->position) || !in_array($packet->face, Facing::ALL, true) || !self::finite($packet->click))){
 			return [];
+		}
+		$inventory = $player->getInventory();
+		if($packet->slot !== $inventory->getHeldItemIndex() && $inventory->isHotbarSlot($packet->slot) && $packet->item->id !== 0){
+			// A repeated UseItem can name the newly selected slot without another MobEquipment packet.
+			// Accept the selection only if the server still has the same item in that slot.
+			$item = $inventory->getItem($packet->slot);
+			$wire = ItemMap113::toLegacy($item);
+			if($wire->id === $packet->item->id && $wire->meta === $packet->item->meta){
+				$stack = ItemStackWrapper::legacy($network->getTypeConverter()->coreItemStackToNet($item));
+				$network->handleUpgradedPacket(MobEquipmentPacket::create($player->getId(), $stack, $packet->slot, $packet->slot, ContainerIds::INVENTORY));
+				if($inventory->getHeldItemIndex() !== $packet->slot){
+					return [];
+				}
+			}
+		}
+		if($inAir && $player->isUsingItem()){
+			return []; // UseItem starts the action; EntityEvent/PlayerAction finishes it.
 		}
 		$action = $inAir ? UseItemTransactionData::ACTION_CLICK_AIR : UseItemTransactionData::ACTION_CLICK_BLOCK;
 		$playerPosition = self::finite($packet->playerPosition) ? $packet->playerPosition : $player->getPosition();

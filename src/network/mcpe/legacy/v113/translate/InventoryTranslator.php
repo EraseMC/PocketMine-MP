@@ -150,7 +150,9 @@ final class InventoryTranslator implements Translator{
 		}
 		$session->getClassicInventory()->getReconciler()->reset();
 		$state->closeWindow($packet->windowId);
-		return $packet->server ? [ContainerClosePacket113::create($packet->windowId)] : [];
+		// Acks are forwarded too: like the 1.1-era servers (ContainerInventory::onClose), the 1.1 client expects the
+		// server to answer its own close. Without the answer it keeps the HUD hidden after the window is gone.
+		return [ContainerClosePacket113::create($packet->windowId)];
 	}
 
 	/** @return list<ContainerClosePacket> */
@@ -317,10 +319,14 @@ final class InventoryTranslator implements Translator{
 			self::sendHotbarLinks($session, $player);
 			return [];
 		}
-		if($slot === $inventory->getHeldItemIndex() || $session->getClassicInventory()->getReconciler()->isPending($packet->windowId, $slot)){
+		if($slot === $inventory->getHeldItemIndex()){
 			return [];
 		}
-		if($packet->item->id !== $wire->id || $packet->item->meta !== $wire->meta || $packet->item->count !== $wire->count){
+		// The selection itself never waits: a slot with a classic change in progress (a throw the client already
+		// counted down, an echo after a kit) must still become the held slot, or the next throw uses the old item.
+		// Only its contents are left alone until the change resolves.
+		$pending = $session->getClassicInventory()->getReconciler()->isPending($packet->windowId, $slot);
+		if(!$pending && ($packet->item->id !== $wire->id || $packet->item->meta !== $wire->meta || $packet->item->count !== $wire->count)){
 			$session->sendPacket113(ContainerSetSlotPacket113::create($packet->windowId, $slot, 0, $wire, 0));
 		}
 		$stack = $network->getTypeConverter()->coreItemStackToNet($item);

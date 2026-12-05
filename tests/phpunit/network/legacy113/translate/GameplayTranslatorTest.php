@@ -52,6 +52,8 @@ use pocketmine\network\mcpe\legacy\v113\protocol\UpdateBlockPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\UseItemPacket113;
 use pocketmine\network\mcpe\legacy\v113\session\Legacy113Session;
 use pocketmine\network\mcpe\NetworkSession;
+use pocketmine\network\mcpe\handler\InGamePacketHandler;
+use pocketmine\network\mcpe\InventoryManager;
 use pocketmine\network\mcpe\protocol\AddItemActorPacket;
 use pocketmine\network\mcpe\protocol\BlockActorDataPacket;
 use pocketmine\network\mcpe\protocol\BlockEventPacket;
@@ -164,6 +166,58 @@ final class GameplayTranslatorTest extends TestCase{
 				self::assertSame($converter->getBlockTranslator()->internalIdToNetworkId($wool->getStateId()), $data->getBlockRuntimeId());
 			}
 		}
+	}
+
+	public function testPearlUseAfterSelectingHotbarSlotWithPendingClientUpdate() : void{
+		$converter = TypeConverter::getInstance(BlockMap113::BASE_PROTOCOL);
+		$player = $this->createMock(GameplayTranslatorTestPlayer::class);
+		$player->method("getId")->willReturn(42);
+		$player->method("isAlive")->willReturn(true);
+		$inventory = new PlayerInventory($player);
+		$inventory->setItem(0, VanillaItems::DIAMOND_SWORD());
+		$pearl = VanillaItems::ENDER_PEARL()->setCount(3);
+		$inventory->setItem(1, $pearl);
+		$player->method("getInventory")->willReturn($inventory);
+		$network = $this->createMock(NetworkSession::class);
+		$manager = $this->createMock(InventoryManager::class);
+		$manager->method("locateWindowAndSlot")->with(0, 1)->willReturn([$inventory, 1]);
+		$network->method("getInvManager")->willReturn($manager);
+		$network->method("getHandler")->willReturn($this->createMock(InGamePacketHandler::class));
+		$network->method("getPlayer")->willReturn($player);
+		$network->method("getTypeConverter")->willReturn($converter);
+		$network->method("isConnected")->willReturn(true);
+		$network->expects(self::exactly(4))->method("handleUpgradedPacket")->willReturnCallback(static function(ServerboundPacket $packet) use ($inventory, $converter, $pearl) : void{
+			if($packet instanceof MobEquipmentPacket){
+				self::assertSame(1, $packet->hotbarSlot);
+				$inventory->setHeldItemIndex($packet->hotbarSlot);
+				return;
+			}
+			self::assertInstanceOf(InventoryTransactionPacket::class, $packet);
+			$data = $packet->trData;
+			self::assertInstanceOf(UseItemTransactionData::class, $data);
+			self::assertSame(UseItemTransactionData::ACTION_CLICK_AIR, $data->getActionType());
+			self::assertSame(1, $data->getHotbarSlot());
+			self::assertEquals($converter->coreItemStackToNet($pearl), $data->getItemInHand()->getItemStack());
+		});
+		$network->expects(self::never())->method("addToSendBuffer");
+
+		$session = new Legacy113Session($network);
+		$clientPearl = new ItemStack113(368, 0, 2);
+		$session->handleBuffer($session->encodePacket(ContainerSetSlotPacket113::create(0, 1, 0, $clientPearl, 0)));
+		self::assertTrue($session->getClassicInventory()->getReconciler()->isPending(0, 1));
+		$session->handleBuffer($session->encodePacket(MobEquipmentPacket113::create(42, $clientPearl, 10, 1, 0)));
+		$use = new UseItemPacket113();
+		$use->position = new BlockPosition(0, 0, 0);
+		$use->face = -1;
+		$use->click = Vector3::zero();
+		$use->playerPosition = new Vector3(10, 65, 12);
+		$use->slot = 1;
+		$use->item = $clientPearl;
+		$session->handleBuffer($session->encodePacket($use));
+
+		// The recorded client also sent UseItem from slot 1 after switching away, with no second equip.
+		$inventory->setHeldItemIndex(0);
+		$session->handleBuffer($session->encodePacket($use));
 	}
 
 	public function testInventorySnapshotEquipmentAndCreativeCatalog() : void{

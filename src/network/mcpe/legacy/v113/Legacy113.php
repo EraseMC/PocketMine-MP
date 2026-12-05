@@ -32,6 +32,14 @@ final class Legacy113{
 		return $protocolId === self::PROTOCOL ? self::BASE_PROTOCOL : $protocolId;
 	}
 
+	/**
+	 * Lets a plugin setting choose how other players move for a 1.1 player: with the walking animation of their legs
+	 * (default) or without it, which shows vertical knockback better. No-op for other clients.
+	 */
+	public static function setLegAnimation(Player $player, bool $enabled) : void{
+		$player->getNetworkSession()->getLegacy113()?->setLegAnimation($enabled);
+	}
+
 	public static function is(NetworkSession|Player $target) : bool{
 		$session = $target instanceof Player ? $target->getNetworkSession() : $target;
 		return $session->getProtocolId() === self::PROTOCOL;

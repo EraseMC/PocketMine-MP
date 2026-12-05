@@ -108,6 +108,11 @@ final class EntityTranslator implements Translator{
 				[AnimatePacket113::create($action, $packet->actorRuntimeId, $packet->data)] : [];
 		});
 		$registry->downgrade(ActorEventPacket::class, static function(ActorEventPacket $packet, Legacy113Session $session) : array{
+			if($packet->eventId === ActorEvent::ARM_SWING){
+				// PM 5 swings arms with an entity event; 1.1 only knows the Animate swing.
+				return $session->getEntityState()->isHidden($packet->actorRuntimeId) ? [] :
+					[AnimatePacket113::create(AnimatePacket113::ACTION_SWING_ARM, $packet->actorRuntimeId, 0.0)];
+			}
 			$event = self::EVENTS[$packet->eventId] ?? null;
 			if($event === null || $session->getEntityState()->isHidden($packet->actorRuntimeId)){
 				return []; // No 1.1 equivalent for this event.

@@ -24,6 +24,7 @@ use pocketmine\network\mcpe\protocol\MovePlayerPacket;
 use pocketmine\network\mcpe\protocol\RemoveActorPacket;
 use pocketmine\network\mcpe\protocol\SetActorMotionPacket;
 use pocketmine\network\mcpe\protocol\SetLocalPlayerAsInitializedPacket;
+use pocketmine\player\Player;
 
 final class MovementTranslator implements Translator{
 	public function register(TranslatorRegistry $registry) : void{
@@ -53,10 +54,20 @@ final class MovementTranslator implements Translator{
 				MovePlayerPacket::MODE_PITCH => MovePlayerPacket113::MODE_PITCH,
 				default => MovePlayerPacket113::MODE_NORMAL
 			};
+			if($remote){
+				$actor = $session->getSession()->getPlayer()?->getWorld()->getEntity($packet->actorRuntimeId);
+				return [MoveEntityPacket113::create(
+					$packet->actorRuntimeId, $packet->position, $packet->pitch, $packet->headYaw, $packet->yaw,
+					$packet->onGround && (!($actor instanceof Player) || $session->showsLegAnimation()),
+					$mode === MovePlayerPacket113::MODE_TELEPORT || $mode === MovePlayerPacket113::MODE_RESET
+				)];
+			}
+			if($mode === MovePlayerPacket113::MODE_TELEPORT || $mode === MovePlayerPacket113::MODE_RESET){
+				$session->getInputSynthesizer()->teleported($packet->position);
+			}
 			return [MovePlayerPacket113::create(
-				$packet->actorRuntimeId, $packet->position, $packet->pitch,
-				$remote ? $packet->headYaw : $packet->yaw, $remote ? $packet->yaw : $packet->headYaw,
-				$mode, !$remote && $packet->onGround, $packet->ridingActorRuntimeId,
+				$packet->actorRuntimeId, $packet->position, $packet->pitch, $packet->yaw, $packet->headYaw,
+				$mode, $packet->onGround, $packet->ridingActorRuntimeId,
 				$packet->telemetryData?->getCause() ?? 0, $packet->telemetryData?->getSourceActorType() ?? 0
 			)];
 		});
@@ -84,9 +95,16 @@ final class MovementTranslator implements Translator{
 				$packet->onGround, $packet->teleport || $packet->forceMoveLocalEntity
 			)];
 		});
-		$registry->downgrade(SetActorMotionPacket::class, static fn(SetActorMotionPacket $packet, Legacy113Session $session) : array => $session->getEntityState()->isHidden($packet->actorRuntimeId) ? [] : [
-			SetEntityMotionPacket113::create($packet->actorRuntimeId, $packet->motion)
-		]);
+		$registry->downgrade(SetActorMotionPacket::class, static function(SetActorMotionPacket $packet, Legacy113Session $session) : array{
+			$state = $session->getEntityState();
+			$runtimeId = $packet->actorRuntimeId;
+			// Remote player models (including Human bots) interpolate MoveEntity updates. Applying their
+			// knockback locally as well makes the client predict a second trajectory between updates.
+			if($state->isHidden($runtimeId) || ($state->isPlayer($runtimeId) && $session->getSession()->getPlayer()?->getId() !== $runtimeId)){
+				return [];
+			}
+			return [SetEntityMotionPacket113::create($runtimeId, $packet->motion)];
+		});
 		$registry->downgrade(RemoveActorPacket::class, static function(RemoveActorPacket $packet, Legacy113Session $session) : array{
 			$state = $session->getEntityState();
 			$hidden = $state->isHiddenUniqueId($packet->actorUniqueId);
@@ -99,14 +117,20 @@ final class MovementTranslator implements Translator{
 		Legacy113Session $session, int $runtimeId, Vector3 $position, float $pitch, float $yaw, float $headYaw,
 		bool $onGround, bool $teleport
 	) : MovePlayerPacket113|MoveEntityPacket113{
-		$local = $session->getSession()->getPlayer()?->getId() === $runtimeId;
-		if($local || $session->getEntityState()->isPlayer($runtimeId)){
-			// Steadfast2 PacketMaker writes pitch, head yaw, body yaw, and a cleared ground flag for viewers.
+		$viewer = $session->getSession()->getPlayer();
+		if($viewer?->getId() === $runtimeId){
+			if($teleport){
+				$session->getInputSynthesizer()->teleported($position);
+			}
 			return MovePlayerPacket113::create(
-				$runtimeId, $position, $pitch, $local ? $yaw : $headYaw, $local ? $headYaw : $yaw,
-				$teleport ? MovePlayerPacket113::MODE_TELEPORT : MovePlayerPacket113::MODE_NORMAL, $local && $onGround, 0, 0, 0
+				$runtimeId, $position, $pitch, $yaw, $headYaw,
+				$teleport ? MovePlayerPacket113::MODE_TELEPORT : MovePlayerPacket113::MODE_NORMAL, $onGround, 0, 0, 0
 			);
 		}
-		return MoveEntityPacket113::create($runtimeId, $position, $pitch, $headYaw, $yaw, $onGround, $teleport);
+		// Remote movement uses MoveEntity so the 1.1 client can interpolate successive positions.
+		$actor = $session->getEntityState()->isPlayer($runtimeId) ? $viewer?->getWorld()->getEntity($runtimeId) : null;
+		return MoveEntityPacket113::create(
+			$runtimeId, $position, $pitch, $headYaw, $yaw, $onGround && (!($actor instanceof Player) || $session->showsLegAnimation()), $teleport
+		);
 	}
 }

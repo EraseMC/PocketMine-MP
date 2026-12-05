@@ -72,6 +72,16 @@ final class ItemMap113{
 	/** @var array<int, array{name: string, meta: list<int>}> */
 	private static array $blockDefinitions;
 
+	public static function isKnownLegacyItem(int $id, int $meta) : bool{
+		self::load();
+		if($id <= 0 || $id === self::INFO_UPDATE || $id === self::INFO_UPDATE2 || $id === 255 || $meta < 0){
+			return false;
+		}
+		$item = self::$items[$id] ?? null;
+		return isset($item['maxDamage']) ? $meta <= $item['maxDamage'] :
+			in_array($meta, $item['meta'] ?? self::$blockDefinitions[$id]['meta'] ?? [], true);
+	}
+
 	public static function toExactLegacy(Item $item) : ?ItemStack113{
 		if($item->isNull()){
 			return null;

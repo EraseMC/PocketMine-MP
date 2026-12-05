@@ -21,6 +21,7 @@ use pocketmine\network\mcpe\legacy\v113\inventory\ClassicInventoryBridge;
 use pocketmine\network\mcpe\legacy\v113\Legacy113;
 use pocketmine\network\mcpe\legacy\v113\Legacy113Compressor;
 use pocketmine\network\mcpe\legacy\v113\protocol\FullChunkDataPacket113;
+use pocketmine\network\mcpe\legacy\v113\protocol\InteractPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\LoginPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\Packet113;
 use pocketmine\network\mcpe\legacy\v113\protocol\PacketPool113;
@@ -32,12 +33,14 @@ use pocketmine\network\mcpe\protocol\PacketDecodeException;
 use pocketmine\network\mcpe\protocol\serializer\PacketBatch;
 use pocketmine\network\mcpe\protocol\SetTitlePacket;
 use pocketmine\network\mcpe\protocol\TextPacket;
+use pocketmine\network\mcpe\protocol\types\InputMode;
 use pocketmine\network\FilterNoisyPacketException;
 use pocketmine\network\PacketHandlingException;
 use pocketmine\player\Player;
 use pocketmine\world\World;
 use function base64_encode;
 use function get_class;
+use function is_int;
 use function ord;
 use function substr;
 
@@ -61,6 +64,8 @@ final class Legacy113Session{
 	private TranslatorRegistry $translators;
 	private ByteBufferWriter $writer;
 	private InputSynthesizer $inputSynthesizer;
+	private bool $inputModeKnown = false;
+	private bool $legAnimation = true;
 	private EntityState $entityState;
 	private InventoryState $inventoryState;
 	private ClassicInventoryBridge $classicInventory;
@@ -95,7 +100,14 @@ final class Legacy113Session{
 
 	public function getSession() : NetworkSession{ return $this->session; }
 
-	public function getInputSynthesizer() : InputSynthesizer{ return $this->inputSynthesizer; }
+	public function getInputSynthesizer() : InputSynthesizer{
+		if(!$this->inputModeKnown && ($info = $this->session->getPlayerInfo()) !== null){
+			$mode = $info->getExtraData()["CurrentInputMode"] ?? null;
+			$this->inputSynthesizer->setInputMode((is_int($mode) ? InputMode::tryFrom($mode) : null) ?? InputMode::MOUSE_KEYBOARD);
+			$this->inputModeKnown = true;
+		}
+		return $this->inputSynthesizer;
+	}
 
 	public function getEntityState() : EntityState{ return $this->entityState; }
 
@@ -105,6 +117,10 @@ final class Legacy113Session{
 
 	public function getFormFallback() : FormFallback{ return $this->formFallback; }
 
+	/** Whether other players are sent with their ground flag, which animates their legs when they walk. */
+	public function showsLegAnimation() : bool{ return $this->legAnimation; }
+
+	public function setLegAnimation(bool $enabled) : void{ $this->legAnimation = $enabled; }
 	public function getScoreboardFallback() : ScoreboardFallback{ return $this->scoreboardFallback; }
 
 	public function tickUi() : void{
@@ -117,6 +133,14 @@ final class Legacy113Session{
 	}
 
 	public function sendPacket113(Packet113 $packet) : void{
+		if($this->formFallback->blocksOutgoing($packet)){
+			return;
+		}
+		$this->sendUnfiltered113($packet);
+	}
+
+	/** Sends a packet that may change what a hotbar menu shows: used by the menu itself. */
+	public function sendUnfiltered113(Packet113 $packet) : void{
 		$this->session->addToSendBuffer($this->encodePacket($packet));
 	}
 
@@ -212,6 +236,12 @@ final class Legacy113Session{
 			$this->session->getLogger()->debug("Still " . $reader->getUnreadLength() . " bytes unread in 1.1 " . $packet->getName());
 		}
 
+		if($packet instanceof InteractPacket113 && $packet->action === InteractPacket113::ACTION_MOUSEOVER){
+			// The Windows 10 client sends a hover update every frame (hundreds per second), which would exhaust the
+			// game packet rate limit within seconds. It carries nothing the server uses; marking it noisy lets
+			// NetworkSession drop identical repeats before they are counted.
+			throw new FilterNoisyPacketException();
+		}
 		if($this->formFallback->handle($packet)){
 			return;
 		}
@@ -253,7 +283,9 @@ final class Legacy113Session{
 		}
 		$buffers = [];
 		foreach($downgrader($packet, $this) as $legacy){
-			$buffers[] = $this->encodePacket($legacy);
+			if(!$this->formFallback->blocksOutgoing($legacy)){
+				$buffers[] = $this->encodePacket($legacy);
+			}
 		}
 		return $buffers;
 	}

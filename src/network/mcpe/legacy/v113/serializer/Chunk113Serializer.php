@@ -23,6 +23,7 @@ declare(strict_types=1);
 
 namespace pocketmine\network\mcpe\legacy\v113\serializer;
 
+use pocketmine\block\RuntimeBlockStateRegistry;
 use pocketmine\block\tile\Chest;
 use pocketmine\block\tile\HangingSign;
 use pocketmine\block\tile\Sign;
@@ -73,10 +74,11 @@ final class Chunk113Serializer{
 	public function serialize(Chunk $chunk, int $chunkX, int $chunkZ) : string{
 		$sections = [];
 		$surfaces = array_fill(0, self::SIDE * self::SIDE, -1);
+		$skySurfaces = $surfaces;
 		for($sectionY = 0; $sectionY < self::SECTION_COUNT; ++$sectionY){
 			$section = $chunk->getSubChunk($sectionY);
 			if(!$section->isEmptyFast()){
-				$blocks = $this->serializeBlocks($section, $sectionY << 4, $surfaces);
+				$blocks = $this->serializeBlocks($section, $sectionY << 4, $surfaces, $skySurfaces);
 				if($blocks !== null){
 					$sections[$sectionY] = $blocks;
 				}
@@ -90,7 +92,9 @@ final class Chunk113Serializer{
 		foreach($surfaces as $column => $surface){
 			$x = $column & 15;
 			$z = $column >> 4;
-			$height = $lightPopulated ? $chunk->getHeightMap($x, $z) : $surface + 1;
+			// Without computed light, sky light is estimated from the highest block that stops it. Barriers, glass and
+			// invisible bedrock ceilings over arenas let it through and must not darken everything below them.
+			$height = $lightPopulated ? $chunk->getHeightMap($x, $z) : $skySurfaces[$column] + 1;
 			$heightMap[] = $height > 256 ? $surface + 1 : max(0, $height);
 			$biomeY = max(0, $surface);
 			$biome = $chunk->getSubChunk($biomeY >> 4)->getBiomeArray()->get($x, $biomeY & 15, $z);
@@ -129,13 +133,19 @@ final class Chunk113Serializer{
 		return $data;
 	}
 
-	/** @param array<int, int> $surfaces */
-	private function serializeBlocks(SubChunk $section, int $baseY, array &$surfaces) : ?string{
+	/**
+	 * @param array<int, int> $surfaces    highest non-air block per column
+	 * @param array<int, int> $skySurfaces highest block per column that blocks direct sky light
+	 */
+	private function serializeBlocks(SubChunk $section, int $baseY, array &$surfaces, array &$skySurfaces) : ?string{
 		$layers = $section->getBlockLayers();
 		$map = [];
+		$blocksSky = [];
+		$registry = RuntimeBlockStateRegistry::getInstance();
 		foreach($layers as $layer){
 			foreach($layer->getPalette() as $stateId){
 				$map[$stateId] ??= $this->blockMap->toLegacyFromInternal($stateId);
+				$blocksSky[$stateId] ??= isset($registry->blocksDirectSkyLight[$stateId]);
 			}
 		}
 		$primary = $layers[0];
@@ -148,6 +158,12 @@ final class Chunk113Serializer{
 			for($z = 0; $z < self::SIDE; ++$z){
 				$offset = ($x << 8) | ($z << 4);
 				$surface = -1;
+				for($y = self::SIDE - 1; $y >= 0; --$y){
+					if($blocksSky[$primary->get($x, $y, $z)] || ($secondary !== null && $blocksSky[$secondary->get($x, $y, $z)])){
+						$skySurfaces[($z << 4) | $x] = $baseY + $y;
+						break;
+					}
+				}
 				for($y = 0; $y < self::SIDE; $y += 2){
 					$low = $map[$primary->get($x, $y, $z)];
 					$high = $map[$primary->get($x, $y + 1, $z)];

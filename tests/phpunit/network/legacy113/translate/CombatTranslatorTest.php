@@ -14,6 +14,7 @@ namespace pocketmine\network\mcpe\legacy\v113\translate;
 use pmmp\encoding\ByteBufferReader;
 use pocketmine\snooze\SleeperHandler;
 use PHPUnit\Framework\TestCase;
+use pocketmine\network\FilterNoisyPacketException;
 use pocketmine\inventory\PlayerInventory;
 use pocketmine\item\VanillaItems;
 use pocketmine\math\Vector3;
@@ -114,7 +115,11 @@ final class CombatTranslatorTest extends TestCase{
 		$interact->action = InteractPacket113::ACTION_RIGHT_CLICK;
 		$session->handleBuffer($session->encodePacket($interact));
 		$interact->action = InteractPacket113::ACTION_MOUSEOVER;
-		$session->handleBuffer($session->encodePacket($interact));
+		try{
+			$session->handleBuffer($session->encodePacket($interact));
+			self::fail("Hover must be filtered as noise");
+		}catch(FilterNoisyPacketException){
+		}
 		self::assertCount(3, $received);
 		foreach([UseItemOnEntityTransactionData::ACTION_ATTACK, UseItemOnEntityTransactionData::ACTION_ATTACK, UseItemOnEntityTransactionData::ACTION_INTERACT] as $i => $action){
 			$packet = $received[$i];

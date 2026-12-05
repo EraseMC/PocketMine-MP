@@ -12,6 +12,8 @@ declare(strict_types=1);
 namespace pocketmine\network\legacy113\session;
 
 use PHPUnit\Framework\TestCase;
+use pocketmine\item\VanillaItems;
+use pocketmine\network\mcpe\legacy\v113\session\FormIcon113;
 use pocketmine\network\mcpe\legacy\v113\session\FormMenu113;
 use function array_map;
 use function range;
@@ -19,18 +21,63 @@ use function range;
 final class FormMenu113Test extends TestCase{
 
 	public function testSimpleFormPagesKeepAbsoluteIndex() : void{
-		$menu = new FormMenu113(1, ["type" => "form", "title" => "T", "content" => "", "buttons" => array_map(fn(int $i) => ["text" => "b$i"], range(0, 29))]);
+		$menu = new FormMenu113(1, ["type" => "form", "title" => "T", "content" => "", "buttons" => array_map(fn(int $i) => ["text" => "b$i"], range(0, 13))]);
 		$buttons = $menu->buttons();
 		self::assertSame("b0", $buttons[0]);
+		self::assertSame("b5", $buttons[5]);
 		self::assertArrayHasKey(FormMenu113::NEXT, $buttons);
 		self::assertArrayNotHasKey(FormMenu113::PREVIOUS, $buttons);
+		self::assertArrayHasKey(FormMenu113::CANCEL, $buttons);
 
 		self::assertSame([false, null], $menu->select(FormMenu113::NEXT));
+		self::assertSame([false, null], $menu->select(FormMenu113::NEXT));
 		$buttons = $menu->buttons();
-		self::assertSame("b24", $buttons[0]);
+		self::assertSame("b12", $buttons[0]);
+		self::assertArrayNotHasKey(2, $buttons);
 		self::assertArrayNotHasKey(FormMenu113::NEXT, $buttons);
 		self::assertArrayHasKey(FormMenu113::PREVIOUS, $buttons);
-		self::assertSame([true, 25], $menu->select(1));
+		self::assertSame([true, 13], $menu->select(1));
+	}
+
+	public function testHotbarLayoutFitsNineSlots() : void{
+		$menu = new FormMenu113(1, ["type" => "form", "title" => "T", "content" => "", "buttons" => array_map(fn(int $i) => ["text" => "b$i"], range(0, 40))]);
+		$menu->select(FormMenu113::NEXT);
+		foreach($menu->buttons() as $slot => $_){
+			self::assertGreaterThanOrEqual(0, $slot);
+			self::assertLessThan(9, $slot);
+		}
+	}
+
+	public function testHotbarIconsFollowThePageAndKeepLegacyItemVariants() : void{
+		$buttons = [];
+		foreach([
+			"textures/items/diamond_sword",
+			"textures/items/potion_bottle_splash_heal",
+			"textures/items/netherite_sword",
+			"textures/items/elytra",
+			"textures/ui/icon_setting",
+			"textures/items/lead",
+			"textures/blocks/hardened_clay_stained_blue.png"
+		] as $path){
+			$buttons[] = ["text" => $path, "image" => ["type" => "path", "data" => $path]];
+		}
+		$buttons[] = ["text" => "Календарь", "image" => ["type" => FormIcon113::ITEM_TYPE, "data" => FormIcon113::itemData(VanillaItems::ENDER_PEARL())]];
+		$buttons[] = ["text" => "Повреждённая иконка", "image" => ["type" => FormIcon113::ITEM_TYPE, "data" => "9999:0"]];
+		$buttons[] = ["text" => "Иконки нет"];
+		$menu = new FormMenu113(1, ["type" => "form", "buttons" => $buttons]);
+
+		foreach([276, 438, 276, 444, 356, 420, FormMenu113::NEXT => 262, FormMenu113::CANCEL => 331] as $slot => $id){
+			self::assertSame($id, $menu->icon($slot)->id);
+		}
+		self::assertSame(21, $menu->icon(1)->meta);
+		$menu->select(FormMenu113::NEXT);
+		self::assertSame(159, $menu->icon(0)->id);
+		self::assertSame(11, $menu->icon(0)->meta);
+		self::assertSame(368, $menu->icon(1)->id);
+		self::assertSame(340, $menu->icon(2)->id);
+		self::assertSame(340, $menu->icon(3)->id);
+		self::assertSame(262, $menu->icon(FormMenu113::PREVIOUS)->id);
+		self::assertSame([true, 7], $menu->select(1));
 	}
 
 	public function testModalAnswersBoolean() : void{

@@ -19,7 +19,7 @@ use pocketmine\network\mcpe\legacy\v113\protocol\AnimatePacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\EntityEventPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\MobArmorEquipmentPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\MobEquipmentPacket113;
-use pocketmine\network\mcpe\legacy\v113\protocol\MovePlayerPacket113;
+use pocketmine\network\mcpe\legacy\v113\protocol\MoveEntityPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\PlayerListPacket113;
 use pocketmine\network\mcpe\legacy\v113\session\Legacy113Session;
 use pocketmine\network\mcpe\NetworkSession;
@@ -87,11 +87,14 @@ final class PlayerTranslatorTest extends TestCase{
 		self::assertSame(276, $legacySpawn->heldItem->id);
 
 		[$buffer] = $session->encode(MoveActorDeltaPacket::create(7, 1.0, null, null, null, null, null, true, false, false, false, 0));
-		$move = new MovePlayerPacket113();
+		// Other players move as entities so that the 1.1 client interpolates them.
+		$move = new MoveEntityPacket113();
 		$move->decode(new ByteBufferReader($buffer));
 		self::assertEqualsWithDelta(5.621, $move->position->y, 0.00001);
-		self::assertSame([10.0, 32.0, 21.0], [$move->pitch, $move->yaw, $move->headYaw]);
-		self::assertFalse($move->onGround);
+		self::assertEqualsWithDelta(10.0, $move->pitch, 360 / 256);
+		self::assertEqualsWithDelta(32.0, $move->headYaw, 360 / 256);
+		self::assertEqualsWithDelta(21.0, $move->yaw, 360 / 256);
+		self::assertTrue($move->onGround);
 
 		$ironSword = ItemStackWrapper::legacy(new ItemStack(267, 0, 1, 0, ""));
 		[$buffer] = $session->encode(MobEquipmentPacket::create(7, $ironSword, 3, 3, ContainerIds::INVENTORY));

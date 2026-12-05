@@ -11,54 +11,58 @@ declare(strict_types=1);
 
 namespace pocketmine\network\mcpe\legacy\v113\session;
 
-use pocketmine\item\VanillaItems;
+use pocketmine\math\Facing;
 use pocketmine\math\Vector3;
+use pocketmine\nbt\LittleEndianNbtSerializer;
 use pocketmine\nbt\tag\CompoundTag;
 use pocketmine\nbt\TreeRoot;
 use pocketmine\network\mcpe\handler\InGamePacketHandler;
-use pocketmine\network\mcpe\legacy\v113\convert\ItemMap113;
 use pocketmine\network\mcpe\legacy\v113\convert\TextSanitizer113;
-use pocketmine\network\mcpe\legacy\v113\protocol\BlockEntityDataPacket113;
-use pocketmine\network\mcpe\legacy\v113\protocol\ContainerClosePacket113;
-use pocketmine\network\mcpe\legacy\v113\protocol\ContainerOpenPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\ContainerSetContentPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\ContainerSetSlotPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\CraftingEventPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\DropItemPacket113;
+use pocketmine\network\mcpe\legacy\v113\protocol\InventoryActionPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\MobEquipmentPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\Packet113;
 use pocketmine\network\mcpe\legacy\v113\protocol\TextPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\types\ItemStack113;
-use pocketmine\network\mcpe\legacy\v113\protocol\UpdateBlockPacket113;
+use pocketmine\network\mcpe\legacy\v113\protocol\UseItemPacket113;
 use pocketmine\network\mcpe\protocol\ModalFormRequestPacket;
-use pocketmine\network\mcpe\protocol\serializer\NetworkNbtSerializer;
-use pocketmine\network\mcpe\protocol\types\BlockPosition;
-use pocketmine\player\Player;
-use pocketmine\world\World;
 use function array_fill;
 use function array_shift;
 use function array_values;
 use function explode;
-use function hrtime;
+use function in_array;
 use function is_array;
 use function json_decode;
 use function mb_substr;
-use function min;
+use function range;
 
+/**
+ * Shows forms to 1.1 clients as a hotbar menu: the buttons replace the hotbar on the client only, the player selects
+ * one and uses it (right click). The server inventory is untouched and is resent when the menu ends.
+ *
+ * Chest menus are not used: after the 1.1 client drops a button it picked up onto its cursor, a click in the next
+ * window it opens leaves it without HUD, input and (after a world change) world rendering.
+ */
 final class FormFallback{
-	// The modern InventoryManager generates IDs 1–99. Reserve the last dynamic ID for this client-only chest.
-	private const WINDOW = ContainerSetContentPacket113::WINDOW_LAST;
+	private const HOTBAR_SIZE = 9;
+	/** Content of window 0 for 1.1: 36 inventory slots and 9 hotbar slots. */
+	private const INVENTORY_WIRE_SIZE = 45;
+
 	/** @var list<FormMenu113> */
 	private array $queue = [];
 	private ?FormMenu113 $active = null;
-	private ?Vector3 $chest = null;
-	private ?World $world = null;
 	private bool $redraw = false;
 	private bool $showPrompt = false;
-	private bool $chestSent = false;
-	private int $closeDeadline = 0;
+	private int $selected = 0;
 
 	public function __construct(private Legacy113Session $session){}
+
+	public function isActive() : bool{
+		return $this->active !== null;
+	}
 
 	public function enqueue(ModalFormRequestPacket $packet) : void{
 		$data = json_decode($packet->formData, true, 64);
@@ -85,59 +89,51 @@ final class FormFallback{
 			}
 			return;
 		}
-		if($this->chest !== null &&
-			($player->getWorld() !== $this->world || $player->getPosition()->distanceSquared($this->chest) > 36)){
-			$this->finish(null);
-			return;
-		}
 		if($this->active === null){
 			$this->active = array_shift($this->queue);
-			$this->redraw = $this->showPrompt = $this->active !== null;
+			if($this->active === null){
+				return;
+			}
+			$this->session->getClassicInventory()->getReconciler()->reset();
+			$this->selected = $player->getInventory()->getHeldItemIndex();
+			$this->redraw = $this->showPrompt = true;
 		}
 		$menu = $this->active;
-		if($menu === null || !$this->redraw || $menu->awaitingInput || hrtime(true) < $this->closeDeadline){
-			return;
-		}
-		$this->closeDeadline = 0;
 		if($menu->type !== "form" && $menu->type !== "modal" && $menu->type !== "custom_form"){
 			$this->finish(null);
 			return;
 		}
-		if($this->chest === null){
-			if($player->getCurrentWindow() !== null){
-				$player->removeCurrentWindow();
-				return;
-			}
-			if(!$this->openChest($player, $menu->title())){
-				$this->finish(null);
-			}
+		if(!$this->redraw){
 			return;
 		}
-		if(!$this->chestSent){
-			$this->session->sendPacket113(ContainerOpenPacket113::create(
-				self::WINDOW, ContainerOpenPacket113::TYPE_CONTAINER, BlockPosition::fromVector3($this->chest), -1
-			));
-			$this->chestSent = true;
-		}
-		if($this->showPrompt && $menu->body() !== ""){
-			$player->sendMessage(TextSanitizer113::clean($menu->body()));
+		if($this->showPrompt){
+			$player->sendMessage(TextSanitizer113::clean("§l" . self::name($menu->title())));
+			if($menu->body() !== ""){
+				$player->sendMessage(TextSanitizer113::clean($menu->body()));
+			}
+			$player->sendMessage("§7Выбери пункт в хотбаре и нажми ПКМ.");
 		}
 		$this->showPrompt = $this->redraw = false;
-		$items = array_fill(0, 27, new ItemStack113(0));
-		foreach($menu->buttons() as $slot => $label){
-			$item = match($slot){
-				FormMenu113::PREVIOUS, FormMenu113::NEXT => VanillaItems::ARROW(),
-				FormMenu113::CANCEL => VanillaItems::REDSTONE_DUST(),
-				default => VanillaItems::PAPER()
-			};
-			$items[$slot] = ItemMap113::toLegacy($item->setCustomName(self::name($label)));
-		}
-		$this->session->sendPacket113(ContainerSetContentPacket113::create(self::WINDOW, 0, array_values($items), []));
+		$this->session->sendUnfiltered113($this->contents($menu));
+	}
+
+	/**
+	 * Inventory updates the server sends while a menu is shown would overwrite its buttons. They are held back; the
+	 * whole inventory is resent when the menu ends.
+	 */
+	public function blocksOutgoing(Packet113 $packet) : bool{
+		return $this->active !== null && (
+			($packet instanceof ContainerSetContentPacket113 && ($packet->windowId === ContainerSetContentPacket113::WINDOW_INVENTORY || $packet->windowId === ContainerSetContentPacket113::WINDOW_HOTBAR)) ||
+			($packet instanceof ContainerSetSlotPacket113 && $packet->windowId === ContainerSetContentPacket113::WINDOW_INVENTORY)
+		);
 	}
 
 	public function handle(Packet113 $packet) : bool{
 		$menu = $this->active;
-		if($packet instanceof TextPacket113 && $packet->type === TextPacket113::TYPE_CHAT && $menu?->awaitingInput === true){
+		if($menu === null){
+			return false;
+		}
+		if($packet instanceof TextPacket113 && $packet->type === TextPacket113::TYPE_CHAT && $menu->awaitingInput){
 			if($packet->message === "/formcancel"){
 				$this->finish(null);
 			}elseif($packet->message === "/formback"){
@@ -149,75 +145,68 @@ final class FormFallback{
 			}
 			return true;
 		}
-		if($packet instanceof ContainerSetSlotPacket113 && $packet->windowId === self::WINDOW){
-			if($this->chest !== null && $menu !== null && !$this->redraw){
-				$this->redraw = true;
-				if($packet->item->id === 0 && isset($menu->buttons()[$packet->slot])){
-					$previousBody = $menu->body();
-					[$done, $answer] = $menu->select($packet->slot);
-					$this->advance($done, $answer, $menu->body() !== $previousBody);
-					if($menu->awaitingInput){
-						$this->closeChest();
-						$this->session->getSession()->getPlayer()?->sendMessage("Введите ответ в чате. /formback — назад, /formcancel — закрыть.");
-					}
-				}
+		if($packet instanceof MobEquipmentPacket113){
+			if($packet->windowId === ContainerSetContentPacket113::WINDOW_INVENTORY && $packet->hotbarSlot >= 0 && $packet->hotbarSlot < self::HOTBAR_SIZE){
+				$this->selected = $packet->hotbarSlot;
 			}
 			return true;
 		}
-		if($packet instanceof ContainerClosePacket113 && $packet->windowId === self::WINDOW){
-			if($this->closeDeadline !== 0){
-				$this->closeDeadline = 0;
-			}elseif($this->chestSent){
-				$this->finish(null, clientClosed: true);
-			}
+		if($packet instanceof UseItemPacket113){
+			$this->resyncClickedBlocks($packet);
+			$this->activate($menu, $this->selected);
 			return true;
 		}
-		return $this->chest !== null && ($packet instanceof ContainerSetSlotPacket113 ||
-			$packet instanceof CraftingEventPacket113 || $packet instanceof DropItemPacket113 ||
-			$packet instanceof MobEquipmentPacket113);
-	}
-
-	private function openChest(Player $player, string $title) : bool{
-		$position = $player->getPosition()->floor();
-		$chest = new Vector3($position->getFloorX(), min(255, $position->getFloorY() + 3), $position->getFloorZ());
-		$world = $player->getWorld();
-		if($chest->y < 0 || !$world->isInWorld($chest->getFloorX(), $chest->getFloorY(), $chest->getFloorZ())){
-			return false;
+		if($packet instanceof ContainerSetSlotPacket113 || $packet instanceof DropItemPacket113 ||
+			$packet instanceof CraftingEventPacket113 || $packet instanceof InventoryActionPacket113){
+			// The buttons exist on the client only: put them back.
+			$this->redraw = true;
+			return true;
 		}
-		$this->session->getClassicInventory()->getReconciler()->reset();
-		$this->chest = $chest;
-		$this->world = $world;
-		$block = BlockPosition::fromVector3($chest);
-		$this->session->sendPacket113(UpdateBlockPacket113::create($block, 54, (UpdateBlockPacket113::FLAG_ALL << 4) | 2));
-		$tile = CompoundTag::create()
-			->setString("id", "Chest")
-			->setInt("x", $block->getX())
-			->setInt("y", $block->getY())
-			->setInt("z", $block->getZ())
-			->setString("CustomName", self::name($title));
-		$this->session->sendPacket113(BlockEntityDataPacket113::create($block, (new NetworkNbtSerializer())->write(new TreeRoot($tile))));
-		return true;
+		return false;
 	}
 
-	private function closeChest(bool $clientClosed = false) : void{
-		$chest = $this->chest;
-		$world = $this->world;
-		$this->chest = $this->world = null;
-		if($chest === null || $world === null){
+	private function resyncClickedBlocks(UseItemPacket113 $packet) : void{
+		if(!in_array($packet->face, Facing::ALL, true)){
 			return;
 		}
-		if($this->chestSent && !$clientClosed){
-			$this->session->sendPacket113(ContainerClosePacket113::create(self::WINDOW));
-			$this->closeDeadline = (int) hrtime(true) + 1_000_000_000;
-		}
-		$this->chestSent = false;
 		$network = $this->session->getSession();
-		if($network->getPlayer()?->getWorld() === $world){
-			foreach($world->createBlockUpdatePackets($network->getTypeConverter(), [$chest]) as $packet){
-				$network->sendDataPacket($packet);
-			}
+		$player = $network->getPlayer();
+		$position = $packet->position;
+		$clicked = new Vector3($position->getX(), $position->getY(), $position->getZ());
+		if($player === null || $clicked->distanceSquared($player->getLocation()) > 256){
+			return;
 		}
-		$network->getInvManager()?->syncAll();
+		// A block or bucket icon can make 1.1 predict a placement before the click reaches the menu.
+		$blocks = [...$clicked->sidesArray(), ...$clicked->getSide($packet->face)->sidesArray()];
+		foreach($player->getWorld()->createBlockUpdatePackets($network->getTypeConverter(), $blocks) as $update){
+			$network->sendDataPacket($update);
+		}
+	}
+
+	private function activate(FormMenu113 $menu, int $slot) : void{
+		if(!isset($menu->buttons()[$slot])){
+			return;
+		}
+		$previousBody = $menu->body();
+		[$done, $answer] = $menu->select($slot);
+		if($menu->awaitingInput){
+			$this->session->getSession()->getPlayer()?->sendMessage("§7Введи ответ в чат. /formback — назад, /formcancel — закрыть.");
+			return;
+		}
+		$this->advance($done, $answer, $menu->body() !== $previousBody);
+	}
+
+	private function contents(FormMenu113 $menu) : ContainerSetContentPacket113{
+		$items = array_fill(0, self::INVENTORY_WIRE_SIZE, new ItemStack113(0));
+		$serializer = new LittleEndianNbtSerializer();
+		foreach($menu->buttons() as $slot => $label){
+			$icon = $menu->icon($slot);
+			$tag = CompoundTag::create()->setTag("display", CompoundTag::create()->setString("Name", "§r" . self::name($label)));
+			$items[$slot] = new ItemStack113($icon->id, $icon->meta, 1, $serializer->write(new TreeRoot($tag)));
+		}
+		return ContainerSetContentPacket113::create(
+			ContainerSetContentPacket113::WINDOW_INVENTORY, 0, array_values($items), range(self::HOTBAR_SIZE, self::HOTBAR_SIZE * 2 - 1)
+		);
 	}
 
 	/** @param list<string|bool|int|float|null>|int|bool|null $answer */
@@ -231,12 +220,15 @@ final class FormFallback{
 	}
 
 	/** @param list<string|bool|int|float|null>|int|bool|null $answer */
-	private function finish(array|int|bool|null $answer, bool $clientClosed = false) : void{
+	private function finish(array|int|bool|null $answer) : void{
 		$menu = $this->active;
 		$this->active = null;
-		$this->closeChest($clientClosed);
+		$network = $this->session->getSession();
+		$this->session->getClassicInventory()->getReconciler()->reset();
+		$network->getInvManager()?->syncAll();
+		$network->getInvManager()?->syncSelectedHotbarSlot();
 		if($menu !== null){
-			$this->session->getSession()->getPlayer()?->onFormSubmit($menu->id, $answer);
+			$network->getPlayer()?->onFormSubmit($menu->id, $answer);
 		}
 	}
 

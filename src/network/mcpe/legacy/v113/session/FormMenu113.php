@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 namespace pocketmine\network\mcpe\legacy\v113\session;
 
+use pocketmine\network\mcpe\legacy\v113\protocol\types\ItemStack113;
 use function array_is_list;
 use function array_slice;
 use function count;
@@ -24,10 +25,11 @@ use function round;
 
 /** @phpstan-type FormData array<string, mixed> */
 final class FormMenu113{
-	private const PAGE_SIZE = 24;
-	public const PREVIOUS = 24;
-	public const NEXT = 25;
-	public const CANCEL = 26;
+	// Hotbar layout: six buttons, then previous page/back, next page and close.
+	private const PAGE_SIZE = 6;
+	public const PREVIOUS = 6;
+	public const NEXT = 7;
+	public const CANCEL = 8;
 
 	private int $page = 0;
 	private int $field = 0;
@@ -81,6 +83,29 @@ final class FormMenu113{
 		}
 		$buttons[self::CANCEL] = "Закрыть";
 		return $buttons;
+	}
+
+	public function icon(int $slot) : ItemStack113{
+		if($slot === self::PREVIOUS || $slot === self::NEXT){
+			return FormIcon113::fromAlias("arrow");
+		}
+		if($slot === self::CANCEL){
+			return FormIcon113::fromAlias("redstone");
+		}
+		if($this->type === "form"){
+			$button = self::list($this->data["buttons"] ?? null)[$this->page * self::PAGE_SIZE + $slot] ?? null;
+			return FormIcon113::fromImage(is_array($button) ? ($button["image"] ?? null) : null);
+		}
+		if($this->type === "modal"){
+			return FormIcon113::fromAlias($slot === 0 ? "emerald" : "redstone");
+		}
+		return FormIcon113::fromAlias(match($this->current()["type"] ?? null){
+			"toggle" => $slot === 0 ? "redstone" : "emerald",
+			"slider" => ["flint", "emerald", "glowstone_dust"][$slot] ?? null,
+			"input" => $slot === 0 ? "name_tag" : "book",
+			"label" => "arrow",
+			default => null
+		});
 	}
 
 	/** @return array{bool, list<string|bool|int|float|null>|int|bool|null} */
