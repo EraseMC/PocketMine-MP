@@ -44,6 +44,7 @@ use pocketmine\network\mcpe\legacy\v113\protocol\LevelEventPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\LevelSoundEventPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\MobEquipmentPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\MoveEntityPacket113;
+use pocketmine\network\mcpe\legacy\v113\protocol\MovePlayerPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\PlayerActionPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\RemoveBlockPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\TakeItemEntityPacket113;
@@ -65,6 +66,7 @@ use pocketmine\network\mcpe\protocol\LevelSoundEventPacket;
 use pocketmine\network\mcpe\protocol\MobEquipmentPacket;
 use pocketmine\network\mcpe\protocol\MoveActorDeltaPacket;
 use pocketmine\network\mcpe\protocol\PlayerActionPacket;
+use pocketmine\network\mcpe\protocol\PlayerAuthInputPacket;
 use pocketmine\network\mcpe\protocol\PlayStatusPacket;
 use pocketmine\network\mcpe\protocol\serializer\NetworkNbtSerializer;
 use pocketmine\network\mcpe\protocol\ServerboundPacket;
@@ -140,6 +142,7 @@ final class GameplayTranslatorTest extends TestCase{
 		$session->handleBuffer($session->encodePacket($use));
 		$use->face = 255;
 		$session->handleBuffer($session->encodePacket($use));
+		$session->flushAirUse(); // no MovePlayer followed in this batch
 
 		foreach([PlayerAction::START_BREAK, PlayerAction::CRACK_BREAK, PlayerAction::STOP_BREAK, PlayerAction::ABORT_BREAK] as $i => $action){
 			$packet = $packets[$i];
@@ -214,10 +217,59 @@ final class GameplayTranslatorTest extends TestCase{
 		$use->slot = 1;
 		$use->item = $clientPearl;
 		$session->handleBuffer($session->encodePacket($use));
+		$session->flushAirUse();
 
 		// The recorded client also sent UseItem from slot 1 after switching away, with no second equip.
 		$inventory->setHeldItemIndex(0);
 		$session->handleBuffer($session->encodePacket($use));
+		$session->flushAirUse();
+	}
+
+	public function testAirUseWaitsForTheRotationOfTheSameTick() : void{
+		$converter = TypeConverter::getInstance(BlockMap113::BASE_PROTOCOL);
+		$player = $this->createMock(GameplayTranslatorTestPlayer::class);
+		$player->method("getId")->willReturn(42);
+		$inventory = new PlayerInventory($player);
+		$inventory->setItem(0, VanillaItems::SPLASH_POTION());
+		$player->method("getInventory")->willReturn($inventory);
+		$network = $this->createMock(NetworkSession::class);
+		$network->method("getPlayer")->willReturn($player);
+		$network->method("getTypeConverter")->willReturn($converter);
+		$network->method("isConnected")->willReturn(true);
+		/** @var \ArrayObject<int, class-string<ServerboundPacket>> $received */
+		$received = new \ArrayObject();
+		$network->method("handleUpgradedPacket")->willReturnCallback(static function(ServerboundPacket $packet) use ($received) : void{
+			$received[] = $packet::class;
+		});
+		$session = new Legacy113Session($network);
+		$session->markReady();
+
+		$use = new UseItemPacket113();
+		$use->position = new BlockPosition(0, 0, 0);
+		$use->face = -1;
+		$use->click = $use->playerPosition = Vector3::zero();
+		$use->slot = 0;
+		$use->item = new ItemStack113(438, 21, 1);
+		$jump = new PlayerActionPacket113();
+		$jump->entityRuntimeId = 42;
+		$jump->action = PlayerActionPacket113::ACTION_JUMP;
+		$jump->position = new BlockPosition(0, 0, 0);
+		$move = MovePlayerPacket113::create(42, new Vector3(1, 65.62, 1), 89.0, 0, 0, MovePlayerPacket113::MODE_NORMAL, true, 0, 0, 0);
+
+		// Recorded order of a throw right after looking down: UseItem, then that tick's movement.
+		$session->handleBuffer($session->encodePacket($move));
+		$received->exchangeArray([]);
+		$session->handleBuffer($session->encodePacket($use));
+		self::assertSame([], $received->getArrayCopy());
+		$session->handleBuffer($session->encodePacket($jump));
+		$session->handleBuffer($session->encodePacket($move));
+		self::assertSame([PlayerAuthInputPacket::class, PlayerAuthInputPacket::class, InventoryTransactionPacket::class], $received->getArrayCopy());
+
+		// Without movement in the batch, inventory packets must still see the throw first.
+		$received->exchangeArray([]);
+		$session->handleBuffer($session->encodePacket($use));
+		$session->handleBuffer($session->encodePacket(MobEquipmentPacket113::create(42, $use->item, 9, 0, 0)));
+		self::assertSame(InventoryTransactionPacket::class, $received->getArrayCopy()[0] ?? null);
 	}
 
 	public function testInventorySnapshotEquipmentAndCreativeCatalog() : void{

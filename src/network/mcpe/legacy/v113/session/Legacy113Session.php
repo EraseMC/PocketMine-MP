@@ -22,17 +22,22 @@ use pocketmine\network\mcpe\handler\InGamePacketHandler;
 use pocketmine\network\mcpe\legacy\v113\inventory\ClassicInventoryBridge;
 use pocketmine\network\mcpe\legacy\v113\Legacy113;
 use pocketmine\network\mcpe\legacy\v113\Legacy113Compressor;
+use pocketmine\network\mcpe\legacy\v113\protocol\AnimatePacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\FullChunkDataPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\InteractPacket113;
+use pocketmine\network\mcpe\legacy\v113\protocol\LevelSoundEventPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\LoginPacket113;
+use pocketmine\network\mcpe\legacy\v113\protocol\MovePlayerPacket113;
 use pocketmine\network\mcpe\legacy\v113\protocol\Packet113;
 use pocketmine\network\mcpe\legacy\v113\protocol\PacketPool113;
+use pocketmine\network\mcpe\legacy\v113\protocol\PlayerActionPacket113;
 use pocketmine\network\mcpe\legacy\v113\serializer\Chunk113Serializer;
 use pocketmine\network\mcpe\legacy\v113\translate\TranslatorRegistry;
 use pocketmine\network\mcpe\NetworkSession;
 use pocketmine\network\mcpe\protocol\ClientboundPacket;
 use pocketmine\network\mcpe\protocol\PacketDecodeException;
 use pocketmine\network\mcpe\protocol\serializer\PacketBatch;
+use pocketmine\network\mcpe\protocol\ServerboundPacket;
 use pocketmine\network\mcpe\protocol\SetTitlePacket;
 use pocketmine\network\mcpe\protocol\TextPacket;
 use pocketmine\network\mcpe\protocol\types\InputMode;
@@ -43,6 +48,7 @@ use pocketmine\world\format\Chunk;
 use pocketmine\world\World;
 use function base64_encode;
 use function get_class;
+use function in_array;
 use function is_int;
 use function ord;
 use function substr;
@@ -67,6 +73,13 @@ final class Legacy113Session{
 	 * client starved on its own, so these attributes are sent again this often.
 	 */
 	private const HUNGER_RESYNC_TICKS = 10;
+	private const MOVEMENT_ACTIONS = [
+		PlayerActionPacket113::ACTION_JUMP,
+		PlayerActionPacket113::ACTION_START_SPRINT,
+		PlayerActionPacket113::ACTION_STOP_SPRINT,
+		PlayerActionPacket113::ACTION_START_SNEAK,
+		PlayerActionPacket113::ACTION_STOP_SNEAK
+	];
 	private const HUNGER_ATTRIBUTES = [Attribute::HUNGER, Attribute::SATURATION, Attribute::EXHAUSTION];
 
 	private static ?PacketPool113 $pool = null;
@@ -88,6 +101,13 @@ final class Legacy113Session{
 	private int $pendingSwings = 0;
 	private int $pendingTargets = 0;
 	private ?int $swingNotifierId = null;
+	/**
+	 * A use of the held item in the air, waiting for the rotation of the same client tick. The 1.1 client sends
+	 * UseItem before that tick's MovePlayer, so a pearl or potion thrown right after a flick would fly along the
+	 * previous view direction.
+	 * @phpstan-var (\Closure() : list<ServerboundPacket>)|null
+	 */
+	private ?\Closure $pendingAirUse = null;
 	private bool $ready = false;
 	/** @var ClientboundPacket[] */
 	private array $held = [];
@@ -136,6 +156,7 @@ final class Legacy113Session{
 	public function getScoreboardFallback() : ScoreboardFallback{ return $this->scoreboardFallback; }
 
 	public function tickUi() : void{
+		$this->flushAirUse();
 		$this->formFallback->tick();
 		$this->scoreboardFallback->tick($this);
 		$this->resyncHunger();
@@ -220,6 +241,39 @@ final class Legacy113Session{
 	}
 
 	/**
+	 * Without a MovePlayer in the same batch (the view did not change) the use runs on the next network tick,
+	 * after all queued input and before entities move.
+	 * @phpstan-param \Closure() : list<ServerboundPacket> $build
+	 */
+	public function deferAirUse(\Closure $build) : void{
+		$this->flushAirUse();
+		$this->pendingAirUse = $build;
+	}
+
+	public function flushAirUse() : void{
+		$build = $this->pendingAirUse;
+		$this->pendingAirUse = null;
+		if($build === null){
+			return;
+		}
+		foreach($build() as $packet){
+			if(!$this->session->isConnected()){
+				return;
+			}
+			$this->session->handleUpgradedPacket($packet);
+		}
+	}
+
+	/**
+	 * Packets the 1.1 client sends between UseItem and the MovePlayer of the same tick. Anything else (inventory,
+	 * equipment) must see the use already applied.
+	 */
+	private static function precedesRotation(Packet113 $packet) : bool{
+		return $packet instanceof AnimatePacket113 || $packet instanceof LevelSoundEventPacket113 ||
+			($packet instanceof PlayerActionPacket113 && in_array($packet->action, self::MOVEMENT_ACTIONS, true));
+	}
+
+	/**
 	 * Whether a decompressed initial batch holds the login of a protocol 113 client: one packet whose single-byte
 	 * ID is followed directly by the big-endian protocol version (current logins put a varint header there).
 	 */
@@ -270,6 +324,12 @@ final class Legacy113Session{
 			// NetworkSession drop identical repeats before they are counted.
 			throw new FilterNoisyPacketException();
 		}
+		if($this->pendingAirUse !== null && !$packet instanceof MovePlayerPacket113 && !self::precedesRotation($packet)){
+			$this->flushAirUse();
+			if(!$this->session->isConnected()){
+				return;
+			}
+		}
 		if($this->formFallback->handle($packet)){
 			return;
 		}
@@ -290,6 +350,9 @@ final class Legacy113Session{
 			if(!$this->session->isConnected()){
 				return;
 			}
+		}
+		if($packet instanceof MovePlayerPacket113){
+			$this->flushAirUse();
 		}
 	}
 

@@ -154,14 +154,24 @@ final class BlockTranslator implements Translator{
 				}
 			}
 		}
-		if($inAir && $player->isUsingItem()){
-			return []; // UseItem starts the action; EntityEvent/PlayerAction finishes it.
+		if($inAir){
+			// The rotation of this client tick follows in MovePlayer; throw along it, not along the previous one.
+			$position = $packet->position;
+			$session->deferAirUse(static function() use ($player, $session, $position) : array{
+				if($player->isUsingItem()){
+					return []; // UseItem starts the action; EntityEvent/PlayerAction finishes it.
+				}
+				return [self::transaction(
+					$player, $session, UseItemTransactionData::ACTION_CLICK_AIR, $position, -1,
+					$player->getPosition(), Vector3::zero()
+				)];
+			});
+			return [];
 		}
-		$action = $inAir ? UseItemTransactionData::ACTION_CLICK_AIR : UseItemTransactionData::ACTION_CLICK_BLOCK;
 		$playerPosition = self::finite($packet->playerPosition) ? $packet->playerPosition : $player->getPosition();
 		return [self::transaction(
-			$player, $session, $action, $packet->position, $inAir ? -1 : $packet->face,
-			$playerPosition, $inAir ? Vector3::zero() : $packet->click
+			$player, $session, UseItemTransactionData::ACTION_CLICK_BLOCK, $packet->position, $packet->face,
+			$playerPosition, $packet->click
 		)];
 	}
 

@@ -221,7 +221,8 @@ final class MovementTranslatorTest extends TestCase{
 			$out = new MovePlayerPacket113();
 			$out->decode(new ByteBufferReader($buffer));
 			self::assertSame($legacyMode, $out->mode);
-			self::assertEquals($position, $out->position);
+			// The 1.1 client reads a teleport as the feet position and adds the eye height itself.
+			self::assertEqualsWithDelta($mode === MovePlayerPacket::MODE_TELEPORT ? $position->subtract(0, 1.62, 0) : $position, $out->position, 0.0001);
 			self::assertSame($teleportData?->getCause() ?? 0, $out->cause);
 			self::assertSame($teleportData?->getSourceActorType() ?? 0, $out->sourceType);
 		}

@@ -257,7 +257,7 @@ final class CombatTranslatorTest extends TestCase{
 		[$buffer] = $session->encode(MovePlayerPacket::simple(42, $eye, 10, 20, 20, MovePlayerPacket::MODE_TELEPORT, false, 0, 0));
 		$teleport = new MovePlayerPacket113();
 		$teleport->decode(new ByteBufferReader($buffer));
-		self::assertEquals($eye, $teleport->position);
+		self::assertEqualsWithDelta($eye->subtract(0, 1.62, 0), $teleport->position, 0.0001);
 		self::assertSame(MovePlayerPacket113::MODE_TELEPORT, $teleport->mode);
 		[$buffer] = $session->encode(UpdateAttributesPacket::create(42, [
 			new UpdateAttribute("minecraft:health", 0, 24, 24, 0, 20, 20, []),

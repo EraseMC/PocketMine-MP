@@ -27,6 +27,9 @@ use pocketmine\network\mcpe\protocol\SetLocalPlayerAsInitializedPacket;
 use pocketmine\player\Player;
 
 final class MovementTranslator implements Translator{
+	/** Eye height of the 1.1 player; the core adds 0.001 on top so the client does not sink into the ground. */
+	private const EYE_HEIGHT = 1.62;
+
 	public function register(TranslatorRegistry $registry) : void{
 		$registry->upgrade(MovePlayerPacket113::class, static function(MovePlayerPacket113 $packet, Legacy113Session $session) : array{
 			$input = $session->getInputSynthesizer()->move($packet);
@@ -66,7 +69,7 @@ final class MovementTranslator implements Translator{
 				$session->getInputSynthesizer()->teleported($packet->position);
 			}
 			return [MovePlayerPacket113::create(
-				$packet->actorRuntimeId, $packet->position, $packet->pitch, $packet->yaw, $packet->headYaw,
+				$packet->actorRuntimeId, self::ownPosition($packet->position, $mode), $packet->pitch, $packet->yaw, $packet->headYaw,
 				$mode, $packet->onGround, $packet->ridingActorRuntimeId,
 				$packet->telemetryData?->getCause() ?? 0, $packet->telemetryData?->getSourceActorType() ?? 0
 			)];
@@ -113,6 +116,14 @@ final class MovementTranslator implements Translator{
 		});
 	}
 
+	/**
+	 * The core sends the local player at eye height. The 1.1 client reads MODE_TELEPORT as the feet position and
+	 * adds the eye height itself (every teleport left it 1.62 blocks up in the air), the other modes as eye height.
+	 */
+	private static function ownPosition(Vector3 $eyePosition, int $mode) : Vector3{
+		return $mode === MovePlayerPacket113::MODE_TELEPORT ? $eyePosition->subtract(0, self::EYE_HEIGHT, 0) : $eyePosition;
+	}
+
 	private static function actorMovement(
 		Legacy113Session $session, int $runtimeId, Vector3 $position, float $pitch, float $yaw, float $headYaw,
 		bool $onGround, bool $teleport
@@ -122,9 +133,9 @@ final class MovementTranslator implements Translator{
 			if($teleport){
 				$session->getInputSynthesizer()->teleported($position);
 			}
+			$mode = $teleport ? MovePlayerPacket113::MODE_TELEPORT : MovePlayerPacket113::MODE_NORMAL;
 			return MovePlayerPacket113::create(
-				$runtimeId, $position, $pitch, $yaw, $headYaw,
-				$teleport ? MovePlayerPacket113::MODE_TELEPORT : MovePlayerPacket113::MODE_NORMAL, $onGround, 0, 0, 0
+				$runtimeId, self::ownPosition($position, $mode), $pitch, $yaw, $headYaw, $mode, $onGround, 0, 0, 0
 			);
 		}
 		// Remote movement uses MoveEntity so the 1.1 client can interpolate successive positions.

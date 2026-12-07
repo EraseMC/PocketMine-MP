@@ -48,7 +48,7 @@ final class InputSynthesizer{
 	/**
 	 * Where the server last teleported the player (eye position) and when. The core ignores movement farther than one
 	 * block from a teleport until the client confirms it, but the 1.1 client pushes itself out of the block it lands
-	 * in (an ender pearl in the ground lifts it by more than a block) and the core would never hear from it again.
+	 * in and the core would never hear from it again.
 	 */
 	private ?Vector3 $teleport = null;
 	private int $teleportAt = 0;
