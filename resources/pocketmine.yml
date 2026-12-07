@@ -142,6 +142,10 @@ network:
   # 172.16.0.0/12. The field is ignored on connections from anywhere else, so
   # keep this empty when players connect to the server directly.
   trusted-proxies: []
+  # Accept Minecraft PE 1.1.0-1.1.7 clients (protocol 113) over RakNet. They
+  # cannot sign in to Xbox Live and always join unauthenticated, even when
+  # xbox-auth is on, so the server must verify these players itself.
+  legacy-113: false
 
 #------------------------------------------------------------------------------#
 # Transport

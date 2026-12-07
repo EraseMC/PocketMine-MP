@@ -153,6 +153,35 @@ class ChunkCache implements ChunkListener{
 		return $this->prepareChunkAsync($chunkX, $chunkZ, $chunkHash, $typeConverter);
 	}
 
+	/**
+	 * Returns the cached packet for a protocol whose chunks are prepared on the main thread (Bedrock 1.1), preparing
+	 * and caching it on a miss. The entry is dropped like any other when the chunk changes or unloads.
+	 *
+	 * @phpstan-param \Closure(Chunk) : string $prepare
+	 * @return string|null Compressed chunk packet, or null if the chunk is not loaded.
+	 */
+	public function requestSync(int $chunkX, int $chunkZ, int $protocolId, \Closure $prepare) : ?string{
+		$chunkHash = World::chunkHash($chunkX, $chunkZ);
+		$cached = $this->caches[$chunkHash][$protocolId] ?? null;
+		if(is_string($cached)){
+			++$this->hits;
+			return $cached;
+		}
+		$chunk = $this->world->getChunk($chunkX, $chunkZ);
+		if($chunk === null){
+			return null;
+		}
+		++$this->misses;
+
+		$this->world->timings->syncChunkSendPrepare->startTiming();
+		try{
+			$this->world->registerChunkListener($this, $chunkX, $chunkZ);
+			return $this->caches[$chunkHash][$protocolId] = $prepare($chunk);
+		}finally{
+			$this->world->timings->syncChunkSendPrepare->stopTiming();
+		}
+	}
+
 	private function destroy(int $chunkX, int $chunkZ, ?int $protocolId = null) : bool{
 		$chunkHash = World::chunkHash($chunkX, $chunkZ);
 

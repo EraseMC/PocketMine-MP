@@ -98,6 +98,7 @@ final class YmlServerProperties{
 	public const NETWORK_COMBAT_LOW_LATENCY_FEEDBACK = 'network.combat-low-latency-feedback';
 	public const NETWORK_COMPRESSION_LEVEL = 'network.compression-level';
 	public const NETWORK_ENABLE_ENCRYPTION = 'network.enable-encryption';
+	public const NETWORK_LEGACY_113 = 'network.legacy-113';
 	public const NETWORK_MAX_MTU_SIZE = 'network.max-mtu-size';
 	public const NETWORK_TRUSTED_PROXIES = 'network.trusted-proxies';
 	public const NETWORK_UPNP_FORWARDING = 'network.upnp-forwarding';

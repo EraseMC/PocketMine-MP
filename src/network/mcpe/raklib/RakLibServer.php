@@ -58,7 +58,8 @@ class RakLibServer extends Thread{
 		protected int $serverId,
 		protected int $maxMtuSize,
 		protected int $protocolVersion,
-		protected SleeperHandlerEntry $sleeperEntry
+		protected SleeperHandlerEntry $sleeperEntry,
+		protected bool $acceptLegacy113 = false
 	){
 		$this->mainPath = \pocketmine\PATH;
 		$this->address = new NonThreadSafeValue($address);
@@ -95,7 +96,7 @@ class RakLibServer extends Thread{
 			$this->logger,
 			$socket,
 			$this->maxMtuSize,
-			new LegacyProtocolAcceptor($this->protocolVersion),
+			new LegacyProtocolAcceptor($this->protocolVersion, $this->acceptLegacy113),
 			new UserToRakLibThreadMessageReceiver(new PthreadsChannelReader($this->mainToThreadBuffer)),
 			new RakLibToUserThreadMessageSender(new SnoozeAwarePthreadsChannelWriter($this->threadToMainBuffer, $this->sleeperEntry->createNotifier())),
 			new ExceptionTraceCleaner($this->mainPath),

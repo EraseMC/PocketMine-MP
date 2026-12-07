@@ -23,6 +23,7 @@ declare(strict_types=1);
 
 namespace pocketmine\utils;
 
+use pocketmine\network\mcpe\legacy\v113\Legacy113;
 use pocketmine\network\mcpe\protocol\ProtocolInfo;
 use pocketmine\player\Player;
 use function spl_object_id;
@@ -43,6 +44,7 @@ trait ProtocolSingletonTrait{
 	}
 
 	public static function getInstance(int $protocolId = ProtocolInfo::CURRENT_PROTOCOL) : self{
+		$protocolId = Legacy113::dataProtocol($protocolId);
 		if(!isset(self::$instance[$protocolId])){
 			$instance = self::make($protocolId);
 

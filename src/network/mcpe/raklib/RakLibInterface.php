@@ -126,7 +126,8 @@ class RakLibInterface implements ServerEventListener, AdvancedNetworkInterface{
 			$this->rakServerId,
 			$this->server->getConfigGroup()->getPropertyInt(YmlServerProperties::NETWORK_MAX_MTU_SIZE, 1492),
 			self::MCPE_RAKNET_PROTOCOL_VERSION,
-			$sleeperEntry
+			$sleeperEntry,
+			$this->server->getConfigGroup()->getPropertyBool(YmlServerProperties::NETWORK_LEGACY_113, false)
 		);
 		$this->eventReceiver = new RakLibToUserThreadMessageReceiver(
 			new PthreadsChannelReader($threadToMainBuffer)
