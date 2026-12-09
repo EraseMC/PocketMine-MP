@@ -12,6 +12,7 @@ declare(strict_types=1);
 namespace pocketmine\network\mcpe\convert;
 
 use PHPUnit\Framework\TestCase;
+use pocketmine\data\bedrock\item\BlockItemIdMap;
 use pocketmine\network\mcpe\protocol\ProtocolInfo;
 
 final class LegacyBlockItemMapTest extends TestCase{
@@ -24,7 +25,7 @@ final class LegacyBlockItemMapTest extends TestCase{
 		] as $protocolId){
 			self::assertNotEmpty(BlockTranslator::loadFromProtocolId($protocolId)->getBlockStateDictionary()->getStates());
 			self::assertNotEmpty(ItemTypeDictionaryFromDataHelper::loadFromProtocolId($protocolId)->getEntries());
-			self::assertSame('minecraft:item.acacia_door', BlockItemIdMapFromDataHelper::loadFromProtocolId($protocolId)->lookupItemId('minecraft:acacia_door'));
+			self::assertSame('minecraft:item.acacia_door', BlockItemIdMap::getInstance($protocolId)->lookupItemId('minecraft:acacia_door'));
 			self::assertNotEmpty(TypeConverter::getInstance($protocolId)->getItemTypeDictionary()->getEntries());
 		}
 	}
@@ -37,16 +38,16 @@ final class LegacyBlockItemMapTest extends TestCase{
 		] as $protocolId){
 			self::assertNotEmpty(BlockTranslator::loadFromProtocolId($protocolId)->getBlockStateDictionary()->getStates());
 			self::assertNotEmpty(ItemTypeDictionaryFromDataHelper::loadFromProtocolId($protocolId)->getEntries());
-			self::assertSame('minecraft:item.acacia_door', BlockItemIdMapFromDataHelper::loadFromProtocolId($protocolId)->lookupItemId('minecraft:acacia_door'));
+			self::assertSame('minecraft:item.acacia_door', BlockItemIdMap::getInstance($protocolId)->lookupItemId('minecraft:acacia_door'));
 		}
 	}
 
 	public function testLegacyBlockItemAliasIsLoadedFromItsOwnProfile() : void{
-		$legacy = BlockItemIdMapFromDataHelper::loadFromProtocolId(ProtocolInfo::PROTOCOL_1_19_0);
+		$legacy = BlockItemIdMap::getInstance(ProtocolInfo::PROTOCOL_1_19_0);
 		self::assertSame('minecraft:item.acacia_door', $legacy->lookupItemId('minecraft:acacia_door'));
 		self::assertSame('minecraft:acacia_door', $legacy->lookupBlockId('minecraft:item.acacia_door'));
 
-		$current = BlockItemIdMapFromDataHelper::loadFromProtocolId(ProtocolInfo::CURRENT_PROTOCOL);
+		$current = BlockItemIdMap::getInstance(ProtocolInfo::CURRENT_PROTOCOL);
 		self::assertNull($current->lookupItemId('minecraft:acacia_door'));
 	}
 }

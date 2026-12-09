@@ -49,7 +49,7 @@ final class Legacy113Compressor implements Compressor{
 		return CompressionAlgorithm::ZLIB;
 	}
 
-	public function getCompressionThreshold() : ?int{
+	public function getCompressionThreshold() : int{
 		return 0;
 	}
 }

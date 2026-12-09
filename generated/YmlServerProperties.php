@@ -95,6 +95,7 @@ final class YmlServerProperties{
 	public const NETWORK_ASYNC_COMPRESSION = 'network.async-compression';
 	public const NETWORK_ASYNC_COMPRESSION_THRESHOLD = 'network.async-compression-threshold';
 	public const NETWORK_BATCH_THRESHOLD = 'network.batch-threshold';
+	public const NETWORK_BLOCK_NETWORK_IDS_ARE_HASHES = 'network.block-network-ids-are-hashes';
 	public const NETWORK_COMBAT_LOW_LATENCY_FEEDBACK = 'network.combat-low-latency-feedback';
 	public const NETWORK_COMPRESSION_LEVEL = 'network.compression-level';
 	public const NETWORK_ENABLE_ENCRYPTION = 'network.enable-encryption';
@@ -103,6 +104,7 @@ final class YmlServerProperties{
 	public const NETWORK_TRUSTED_PROXIES = 'network.trusted-proxies';
 	public const NETWORK_UPNP_FORWARDING = 'network.upnp-forwarding';
 	public const PLAYER = 'player';
+	public const PLAYER_FORCE_DISABLE_VIBRANT_VISUALS = 'player.force_disable_vibrant_visuals';
 	public const PLAYER_SAVE_PLAYER_DATA = 'player.save-player-data';
 	public const PLAYER_VERIFY_XUID = 'player.verify-xuid';
 	public const PLUGINS = 'plugins';
@@ -140,5 +142,6 @@ final class YmlServerProperties{
 	public const TRANSPORT_NETHERNET_KEY_FILE = 'transport.nethernet.key-file';
 	public const TRANSPORT_NETHERNET_MTU = 'transport.nethernet.mtu';
 	public const TRANSPORT_NETHERNET_PORT_RANGE = 'transport.nethernet.port-range';
+	public const TRANSPORT_NETHERNET_SCTP_RECOVERY_PROFILE = 'transport.nethernet.sctp-recovery-profile';
 	public const WORLDS = 'worlds';
 }

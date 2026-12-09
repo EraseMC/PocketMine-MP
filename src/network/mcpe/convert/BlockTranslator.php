@@ -51,6 +51,10 @@ final class BlockTranslator{
 			self::CANONICAL_BLOCK_STATES_PATH => '',
 			self::BLOCK_STATE_META_MAP_PATH => '',
 		],
+		ProtocolInfo::PROTOCOL_1_26_60 => [
+			self::CANONICAL_BLOCK_STATES_PATH => '-1.26.60',
+			self::BLOCK_STATE_META_MAP_PATH => '-1.26.60',
+		],
 		ProtocolInfo::PROTOCOL_1_26_50 => [
 			self::CANONICAL_BLOCK_STATES_PATH => '-1.26.50',
 			self::BLOCK_STATE_META_MAP_PATH => '-1.26.50',
@@ -222,7 +226,7 @@ final class BlockTranslator{
 	private BlockStateData $fallbackStateData;
 	private int $fallbackStateId;
 
-	public static function loadFromProtocolId(int $protocolId) : BlockTranslator{
+	public static function loadFromProtocolId(int $protocolId, bool $networkIdsAreHashes = false) : BlockTranslator{
 		if(isset(self::LEGACY_NETWORK_PALETTES[$protocolId])){
 			[$palettePath, $metaMapSuffix] = self::LEGACY_NETWORK_PALETTES[$protocolId];
 			$cacheKey = "legacy:" . $palettePath . ":" . $metaMapSuffix;
@@ -239,11 +243,11 @@ final class BlockTranslator{
 			);
 		}
 		$paths = self::PATHS[$protocolId];
-		$cacheKey = $paths[self::CANONICAL_BLOCK_STATES_PATH] . ":" . $paths[self::BLOCK_STATE_META_MAP_PATH];
+		$cacheKey = $paths[self::CANONICAL_BLOCK_STATES_PATH] . ":" . $paths[self::BLOCK_STATE_META_MAP_PATH] . ":" . ($networkIdsAreHashes ? "hash" : "id");
 		if(!isset(self::$dictionaryCache[$cacheKey])){
 			$canonicalBlockStatesRaw = Filesystem::fileGetContents(str_replace(".nbt", $paths[self::CANONICAL_BLOCK_STATES_PATH] . ".nbt", BedrockDataFiles::CANONICAL_BLOCK_STATES_NBT));
 			$metaMappingRaw = Filesystem::fileGetContents(str_replace(".json", $paths[self::BLOCK_STATE_META_MAP_PATH] . ".json", BedrockDataFiles::BLOCK_STATE_META_MAP_JSON));
-			self::$dictionaryCache[$cacheKey] = BlockStateDictionary::loadFromString($canonicalBlockStatesRaw, $metaMappingRaw);
+			self::$dictionaryCache[$cacheKey] = BlockStateDictionary::loadFromString($canonicalBlockStatesRaw, $metaMappingRaw, $networkIdsAreHashes);
 		}
 		return new self(
 			self::$dictionaryCache[$cacheKey],
@@ -342,6 +346,8 @@ final class BlockTranslator{
 	}
 
 	public function getBlockStateDictionary() : BlockStateDictionary{ return $this->blockStateDictionary; }
+
+	public function useBlockNetworkIdsHashes() : bool{ return $this->blockStateDictionary->useBlockNetworkIdsHashes(); }
 
 	public function getFallbackStateData() : BlockStateData{ return $this->fallbackStateData; }
 

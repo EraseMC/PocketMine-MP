@@ -30,6 +30,7 @@ use pocketmine\network\mcpe\protocol\LoginPacket;
 use pocketmine\network\mcpe\protocol\NetworkSettingsPacket;
 use pocketmine\network\mcpe\protocol\ProtocolInfo;
 use pocketmine\network\mcpe\protocol\RequestNetworkSettingsPacket;
+use pocketmine\network\mcpe\protocol\types\SCTPRecoveryProfile;
 use pocketmine\network\mcpe\VersionRestrictions;
 use function in_array;
 use function getenv;
@@ -44,7 +45,8 @@ final class SessionStartPacketHandler extends PacketHandler{
 		private NetworkSession $session,
 		private \Closure $onSuccess,
 		private \Closure $onLegacySuccess,
-		private VersionRestrictions $versionRestrictions
+		private VersionRestrictions $versionRestrictions,
+		private SCTPRecoveryProfile $recoveryProfile = SCTPRecoveryProfile::FAST
 	){}
 
 	public function handleRequestNetworkSettings(RequestNetworkSettingsPacket $packet) : bool{
@@ -66,7 +68,8 @@ final class SessionStartPacketHandler extends PacketHandler{
 			$this->session->getCompressor()->getNetworkType(),
 			false,
 			0,
-			0
+			0,
+			$this->recoveryProfile
 		));
 		($this->onSuccess)();
 

@@ -107,6 +107,10 @@ memory:
 # Network
 #------------------------------------------------------------------------------#
 network:
+  # Send block states as hashes of their canonical state (FNV-1a) instead of
+  # their offset in the palette. Only the current protocol uses this. Leave it
+  # off unless your setup needs it: custom block plugins need a patch for it.
+  block-network-ids-are-hashes: false
   # Packets larger than this many bytes are compressed.
   # 0 compresses everything, -1 disables compression.
   batch-threshold: 256
@@ -202,6 +206,11 @@ transport:
     #  username: <username for the TURN server>
     #  password: <password for the TURN server>
 
+    # How long clients wait before resending lost data: conservative (vanilla,
+    # the longest wait), balanced or fast. fast reduces stalls on packet loss,
+    # but may waste bandwidth on unstable connections. Clients from 1.26.70.
+    sctp-recovery-profile: fast
+
     # Built-in signaling: the HTTP endpoint (GET/POST /v1/join) and LAN
     # broadcast discovery. The endpoint listens on TCP at the server address,
     # LAN discovery on UDP 0.0.0.0:7551.
@@ -256,6 +265,9 @@ player:
   # This also stops players without Xbox Live from using an Xbox Live player's
   # name to steal their data on servers with xbox-auth=off.
   verify-xuid: true
+  # Turn off Vibrant Visuals for players. This may be removed if Mojang takes
+  # the control away from servers.
+  force_disable_vibrant_visuals: true
 
 #------------------------------------------------------------------------------#
 # Worlds and chunks

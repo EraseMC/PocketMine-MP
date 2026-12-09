@@ -81,11 +81,11 @@ final class BlockStateDictionary{
 	 * thousands of entry objects per palette made each collection cost well over 100ms on a multi-version server.
 	 */
 
-	/** @phpstan-var list<string> */
+	/** @phpstan-var array<int, string> */
 	private array $stateNames = [];
-	/** @phpstan-var list<string> */
+	/** @phpstan-var array<int, string> */
 	private array $rawStateProperties = [];
-	/** @phpstan-var list<int> */
+	/** @phpstan-var array<int, int> */
 	private array $metas = [];
 	/**
 	 * Legacy palettes only: the state as the old client names it, encoded as NBT.
@@ -104,14 +104,21 @@ final class BlockStateDictionary{
 	 */
 	public function __construct(
 		array $states,
-		private array $addedPropertyDefaults = []
+		private array $addedPropertyDefaults = [],
+		private bool $networkIdsAreHashes = false
 	){
 		$table = [];
 		$nbtSerializer = new LittleEndianNbtSerializer();
 		foreach($states as $stateId => $stateNbt){
-			$this->stateNames[] = $stateNbt->getStateName();
-			$this->rawStateProperties[] = $stateNbt->getRawStateProperties();
-			$this->metas[] = $stateNbt->getMeta();
+			$stateId = $this->networkIdsAreHashes ? $stateNbt->getNetworkIdHash() : $stateId;
+			if(isset($this->stateNames[$stateId])){
+				throw new \InvalidArgumentException(
+					"Blockstate network ID collision between {$this->stateNames[$stateId]} and {$stateNbt->getStateName()} ($stateId)"
+				);
+			}
+			$this->stateNames[$stateId] = $stateNbt->getStateName();
+			$this->rawStateProperties[$stateId] = $stateNbt->getRawStateProperties();
+			$this->metas[$stateId] = $stateNbt->getMeta();
 			$oldState = $stateNbt->getOldBlockStateData();
 			if($oldState !== null){
 				$this->oldStateNbt[$stateId] = $nbtSerializer->write(new TreeRoot($oldState->toNbt()));
@@ -128,17 +135,19 @@ final class BlockStateDictionary{
 			}
 		}
 
-		$standardSkull = $this->stateDataToStateIdLookup[BlockTypeNames::SKELETON_SKULL];
-		foreach([
-			BlockTypeNames::WITHER_SKELETON_SKULL,
-			BlockTypeNames::ZOMBIE_HEAD,
-			BlockTypeNames::PLAYER_HEAD,
-			BlockTypeNames::CREEPER_HEAD,
-			BlockTypeNames::DRAGON_HEAD,
-			BlockTypeNames::PIGLIN_HEAD
-		] as $skull){
-			if(!isset($this->stateDataToStateIdLookup[$skull])){
-				$this->stateDataToStateIdLookup[$skull] = $standardSkull;
+		$standardSkull = $this->stateDataToStateIdLookup[BlockTypeNames::SKELETON_SKULL] ?? null;
+		if($standardSkull !== null){
+			foreach([
+				BlockTypeNames::WITHER_SKELETON_SKULL,
+				BlockTypeNames::ZOMBIE_HEAD,
+				BlockTypeNames::PLAYER_HEAD,
+				BlockTypeNames::CREEPER_HEAD,
+				BlockTypeNames::DRAGON_HEAD,
+				BlockTypeNames::PIGLIN_HEAD
+			] as $skull){
+				if(!isset($this->stateDataToStateIdLookup[$skull])){
+					$this->stateDataToStateIdLookup[$skull] = $standardSkull;
+				}
 			}
 		}
 	}
@@ -304,6 +313,8 @@ final class BlockStateDictionary{
 		return $states;
 	}
 
+	public function useBlockNetworkIdsHashes() : bool{ return $this->networkIdsAreHashes; }
+
 	/**
 	 * @return BlockStateData[]
 	 * @phpstan-return list<BlockStateData>
@@ -344,7 +355,7 @@ final class BlockStateDictionary{
 	 * @param BlockStateData[] $palette
 	 * @phpstan-param list<BlockStateData> $palette
 	 */
-	public static function loadFromPalette(array $palette, string $metaMapContents) : self{
+	public static function loadFromPalette(array $palette, string $metaMapContents, bool $networkIdsAreHashes = false) : self{
 		$upgrader = GlobalBlockStateHandlers::getUpgrader()->getBlockStateUpgrader();
 		$metaMap = json_decode($metaMapContents, flags: JSON_THROW_ON_ERROR);
 		if(!is_array($metaMap)){
@@ -390,11 +401,11 @@ final class BlockStateDictionary{
 			}
 		}
 
-		return new self($entries, array_filter($addedPropertyDefaults, fn(array $properties) => count($properties) !== 0));
+		return new self($entries, array_filter($addedPropertyDefaults, fn(array $properties) => count($properties) !== 0), $networkIdsAreHashes);
 	}
 
-	public static function loadFromString(string $blockPaletteContents, string $metaMapContents) : self{
-		return self::loadFromPalette(self::loadPaletteFromString($blockPaletteContents), $metaMapContents);
+	public static function loadFromString(string $blockPaletteContents, string $metaMapContents, bool $networkIdsAreHashes = false) : self{
+		return self::loadFromPalette(self::loadPaletteFromString($blockPaletteContents), $metaMapContents, $networkIdsAreHashes);
 	}
 
 }
