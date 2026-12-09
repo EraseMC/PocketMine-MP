@@ -274,12 +274,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/EraseMC/BedrockData.git",
-                "reference": "12ed3111237aec85f23b13f9459287b7c882b0c8"
+                "reference": "fff07b2f50d2a742ddaa00f97f09bb29698cc55f"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/EraseMC/BedrockData/zipball/12ed3111237aec85f23b13f9459287b7c882b0c8",
-                "reference": "12ed3111237aec85f23b13f9459287b7c882b0c8",
+                "url": "https://api.github.com/repos/EraseMC/BedrockData/zipball/fff07b2f50d2a742ddaa00f97f09bb29698cc55f",
+                "reference": "fff07b2f50d2a742ddaa00f97f09bb29698cc55f",
                 "shasum": ""
             },
             "default-branch": true,
@@ -299,7 +299,7 @@
                 "issues": "https://github.com/EraseMC/BedrockData/issues",
                 "source": "https://github.com/EraseMC/BedrockData"
             },
-            "time": "2026-12-09T11:59:47+00:00"
+            "time": "2026-12-09T13:32:37+00:00"
         },
         {
             "name": "erasemc/bedrock-protocol",

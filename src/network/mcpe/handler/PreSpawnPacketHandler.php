@@ -75,13 +75,13 @@ class PreSpawnPacketHandler extends PacketHandler{
 
 			$typeConverter = $this->session->getTypeConverter();
 
-			//this data is only available for the latest version
+			$spawnData = StaticPacketCache::getInstance()->forSpawnProtocol($protocolId);
 			if($protocolId >= ProtocolInfo::PROTOCOL_1_26_50){
 				$this->session->getLogger()->debug("Sending JigsawStructureData");
-				$this->session->sendDataPacket(StaticPacketCache::getInstance()->getJigsawStructureData());
+				$this->session->sendDataPacket($spawnData->getJigsawStructureData());
 
 				$this->session->getLogger()->debug("Sending VoxelShapesPacket");
-				$this->session->sendDataPacket(StaticPacketCache::getInstance()->getVoxelShapes());
+				$this->session->sendDataPacket($spawnData->getVoxelShapes());
 			}
 
 			$this->session->getLogger()->debug("Preparing StartGamePacket");
@@ -139,7 +139,7 @@ class PreSpawnPacketHandler extends PacketHandler{
 				true,
 				null,
 				new ServerTelemetryData("", "", "", ""),
-				$protocolId >= ProtocolInfo::PROTOCOL_1_26_50 ? StaticPacketCache::getInstance()->getBlockPaletteEntries() : [],
+				$protocolId >= ProtocolInfo::PROTOCOL_1_26_50 ? $spawnData->getBlockPaletteEntries() : [],
 				0,
 				$typeConverter->getItemTypeDictionary()->getEntries(),
 			);

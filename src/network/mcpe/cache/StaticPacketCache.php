@@ -227,6 +227,41 @@ class StaticPacketCache{
 		return $this->availableActorIdentifiers;
 	}
 
+	/** @var array<int, self> */
+	private array $spawnDataByProtocol = [];
+
+	public function forSpawnProtocol(int $protocolId) : self{
+		if($protocolId !== ProtocolInfo::PROTOCOL_1_26_50 && $protocolId !== ProtocolInfo::PROTOCOL_1_26_60){
+			return $this;
+		}
+		if(isset($this->spawnDataByProtocol[$protocolId])){
+			return $this->spawnDataByProtocol[$protocolId];
+		}
+
+		// These definitions must describe the same block states as the client's chunk palette.
+		[$structures, $shapes, $blocks] = match($protocolId){
+			ProtocolInfo::PROTOCOL_1_26_50 => [
+				BedrockDataFiles::JIGSAW_STRUCTURES_DATA_1_26_50_NBT,
+				BedrockDataFiles::VOXEL_SHAPES_1_26_50_JSON,
+				BedrockDataFiles::DATA_DRIVEN_BLOCKS_1_26_50_NBT,
+			],
+			ProtocolInfo::PROTOCOL_1_26_60 => [
+				BedrockDataFiles::JIGSAW_STRUCTURES_DATA_1_26_60_NBT,
+				BedrockDataFiles::VOXEL_SHAPES_1_26_60_JSON,
+				BedrockDataFiles::DATA_DRIVEN_BLOCKS_1_26_60_NBT,
+			],
+		};
+
+		return $this->spawnDataByProtocol[$protocolId] = new self(
+			$this->biomeDefs,
+			$this->legacyBiomeDefs,
+			$this->availableActorIdentifiers,
+			JigsawStructureDataPacket::create(self::loadCompoundFromFile($structures)),
+			self::buildVoxelShapesPacket(self::loadVoxelShapesModel($shapes)),
+			self::loadDataDrivenBlockPalette($blocks)
+		);
+	}
+
 	public function getJigsawStructureData() : JigsawStructureDataPacket{
 		return $this->jigsawStructureData;
 	}
