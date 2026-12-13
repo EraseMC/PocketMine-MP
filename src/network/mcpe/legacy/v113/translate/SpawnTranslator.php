@@ -124,9 +124,10 @@ final class SpawnTranslator implements Translator{
 		$registry->downgrade(SetSpawnPositionPacket::class, static fn(SetSpawnPositionPacket $packet, Legacy113Session $session) : array => [
 			SetSpawnPositionPacket113::create($packet->spawnType, $packet->spawnPosition, false)
 		]);
-		$registry->downgrade(SetPlayerGameTypePacket::class, static fn(SetPlayerGameTypePacket $packet, Legacy113Session $session) : array => [
-			SetPlayerGameTypePacket113::create(self::gamemode($packet->gamemode))
-		]);
+		$registry->downgrade(SetPlayerGameTypePacket::class, static function(SetPlayerGameTypePacket $packet, Legacy113Session $session) : array{
+			$session->scheduleInventoryResync();
+			return [SetPlayerGameTypePacket113::create(self::gamemode($packet->gamemode))];
+		});
 		$registry->downgrade(SetDifficultyPacket::class, static fn(SetDifficultyPacket $packet, Legacy113Session $session) : array => [
 			SetDifficultyPacket113::create($packet->difficulty)
 		]);

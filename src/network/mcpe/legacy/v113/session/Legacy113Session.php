@@ -73,6 +73,12 @@ final class Legacy113Session{
 	 * client starved on its own, so these attributes are sent again this often.
 	 */
 	private const HUNGER_RESYNC_TICKS = 10;
+	/**
+	 * The 1.1 client answers every inventory update with its own view of the changed slots. With a high ping the
+	 * answer to an older inventory (the lobby) can arrive after a world or game mode change has replaced it, and the
+	 * client keeps the old items in its hotbar. The whole inventory is sent again this long after such a change.
+	 */
+	private const INVENTORY_RESYNC_TICKS = 10;
 	private const MOVEMENT_ACTIONS = [
 		PlayerActionPacket113::ACTION_JUMP,
 		PlayerActionPacket113::ACTION_START_SPRINT,
@@ -85,6 +91,8 @@ final class Legacy113Session{
 	private static ?PacketPool113 $pool = null;
 	private static ?Chunk113Serializer $chunkSerializer = null;
 	private int $hungerResyncTicks = 0;
+	private int $inventoryResyncTicks = 0;
+	private ?int $inventoryWorldId = null;
 
 	private TranslatorRegistry $translators;
 	private ByteBufferWriter $writer;
@@ -160,6 +168,30 @@ final class Legacy113Session{
 		$this->formFallback->tick();
 		$this->scoreboardFallback->tick($this);
 		$this->resyncHunger();
+		$this->resyncInventory();
+	}
+
+	/** Sends the whole inventory again a little later; see INVENTORY_RESYNC_TICKS. */
+	public function scheduleInventoryResync() : void{
+		$this->inventoryResyncTicks = self::INVENTORY_RESYNC_TICKS;
+	}
+
+	private function resyncInventory() : void{
+		$player = $this->session->getPlayer();
+		if($player === null || !$player->isConnected()){
+			return;
+		}
+		$worldId = $player->getWorld()->getId();
+		if($worldId !== $this->inventoryWorldId){
+			if($this->inventoryWorldId !== null){
+				$this->scheduleInventoryResync();
+			}
+			$this->inventoryWorldId = $worldId;
+		}
+		if($this->inventoryResyncTicks > 0 && --$this->inventoryResyncTicks === 0){
+			$this->classicInventory->getReconciler()->reset();
+			$this->session->getInvManager()?->requestSyncAll();
+		}
 	}
 
 	private function resyncHunger() : void{
